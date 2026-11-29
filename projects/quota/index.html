@@ -1,1 +1,65 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>КВОТА — ночной промысел</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="game"></canvas>
 
+<div id="hud" class="hidden">
+  <div class="hud-top">
+    <div class="panel hud-left">
+      <div class="stat">
+        <div class="row"><span class="lbl">КВОТА</span><span class="val" id="quotaText">0 / 300</span></div>
+        <div class="bar"><i id="quotaFill" class="fill quota"></i><b id="quotaBank" class="bank"></b></div>
+      </div>
+      <div class="stat">
+        <div class="row"><span class="lbl">ДОБЫЧА</span><span class="val" id="carryText">0 · 0/12</span></div>
+        <div class="bar"><i id="carryFill" class="fill carry"></i></div>
+      </div>
+      <div class="stat">
+        <div class="row"><span class="lbl">СИЛЫ</span><span class="val" id="stamText"></span></div>
+        <div class="bar small"><i id="stamFill" class="fill stam"></i></div>
+      </div>
+      <div id="codeNote" class="codenote hidden">
+        <span>КОД ОТ СЕЙФА</span><b id="codeValue">0000</b>
+      </div>
+    </div>
+    <div class="panel hud-right">
+      <div class="clock" id="clock">23:00</div>
+      <div class="stars" id="stars">☆☆☆☆☆</div>
+      <div class="where" id="where">Улица</div>
+    </div>
+  </div>
+  <div id="prompt" class="prompt hidden"></div>
+  <div id="toasts" class="toasts"></div>
+  <div id="minimapWrap" class="minimap hidden"><canvas id="minimap" width="240" height="240"></canvas></div>
+  <div id="debug" class="debug hidden"></div>
+</div>
+
+<div id="overlay" class="overlay"></div>
+
+<script src="js/core/rng.js"></script>
+<script src="js/core/balance.js"></script>
+<script src="js/core/grid.js"></script>
+<script src="js/core/city.js"></script>
+<script src="js/core/interior.js"></script>
+<script src="js/core/save.js"></script>
+<script src="js/game/world.js"></script>
+<script src="js/game/input.js"></script>
+<script src="js/game/player.js"></script>
+<script src="js/game/npc.js"></script>
+<script src="js/game/crime.js"></script>
+<script src="js/game/heat.js"></script>
+<script src="js/game/light.js"></script>
+<script src="js/game/render.js"></script>
+<script src="js/game/hud.js"></script>
+<script src="js/game/menus.js"></script>
+<script src="js/game/audio.js"></script>
+<script src="js/game/minigame.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
