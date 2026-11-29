@@ -8,7 +8,7 @@
       "icon": "🎰",
       "iconSvg": "g-lux7",
       "color": "yellow",
-      "tags": ["roguelike", "casino", "pwa"],
+      "tags": ["roguelike", "casino", "pwa", "2d"],
       "accent": "#d9a441",
       "added": "2026-10-17"
     },
@@ -20,7 +20,7 @@
       "icon": "✦",
       "iconSvg": "g-arcanum",
       "color": "purple",
-      "tags": ["roguelike", "shooter", "magic"],
+      "tags": ["roguelike", "shooter", "magic", "2d"],
       "accent": "#b56bff",
       "added": "2026-10-17"
     },
@@ -32,9 +32,21 @@
       "icon": "🪐",
       "iconSvg": "g-orbis",
       "color": "blue",
-      "tags": ["sandbox", "physics", "simulation"],
+      "tags": ["sandbox", "physics", "simulation", "2d"],
       "accent": "#60a5fa",
       "added": "2026-10-17"
+    }
+    {
+      "id": "quota",
+      "name": "Quota",
+      "desc": "Стелс-ограбления в процедурном городе. Одна ночь — один район: обчищай прохожих, заходи в магазины, квартиры и частные дома, тащи всё, что плохо лежит.",
+      "path": "projects/quota/",
+      "icon": "💰",
+      "iconSvg": "g-my-game",
+      "color": "orange",
+      "tags": ["arcade", "thief", "2d"],
+      "accent": "#e8a33d",
+      "added": "2026-11-29"
     }
   ]
 }
