@@ -1,17 +1,18 @@
 /* ============================================================================
-   ХАБ ПРОЕКТОВ · hub.js · v2026-11-04-3
+   ХАБ ПРОЕКТОВ · hub.js · v2026-12-01-1
 
    Что нового:
-     • Возвращён фильтр категорий, но в виде выпадающего меню (кнопка
-       «Категории ▾» в hero). Клик по триггеру открывает панель с тегами.
-     • Кнопка показывает активный тег, если выбран не "Все".
-     • Клик вне меню и Escape закрывают меню.
-     • Статы в hero: проекты и избранное.
+     • Пасхалки (см. блок «ПАСХАЛКИ» в конце файла):
+       – тройной клик по ✦ в шапке → слот-машина «Удача»;
+       – Konami-код → режим «Брутализм 2.0» (Esc выключает, состояние в LS);
+       – долгий клик по карточке → raw JSON записи из projects.json;
+       – projects.json: "hidden": true → карточка видна только по #project=<id>.
+     • Скрытые проекты не попадают в счётчик, фильтр категорий и слот-машину.
    ============================================================================ */
 (function () {
   'use strict';
 
-  const HUB_VERSION = '2026-11-04-3';
+  const HUB_VERSION = '2026-12-01-1';
   const STORAGE_FAV = 'hub_favorites_v1';
   const STORAGE_RECENT = 'hub_recent_v1';
   const CLEAN_KEY = 'hub_cleaned_' + HUB_VERSION;
@@ -44,6 +45,12 @@
   const toastEl      = $('#toast');
   const resetBtn     = $('#reset-btn');
 
+  /* пасхалки */
+  const eggTrigger   = $('#egg-trigger');
+  const slotsEl      = $('#slots');
+  const slotsStatus  = $('#slots-status');
+  const slotsLever   = $('#slots-lever');
+
   const tagbar        = $('#tagbar');
   const tagbarTrigger = $('#tagbar-trigger');
   const tagbarLabel   = $('#tagbar-label');
@@ -62,6 +69,16 @@
   let openSkin    = null;
   let skinViewers = new Map();
   let skinObserver = null;
+
+  /* пасхалки */
+  const BRUTAL_KEY = 'hub_brutal_v1';
+  let eggClicks   = 0;
+  let eggTimer    = null;
+  let slotsBusy   = false;
+  let slotsResult = null;
+  let slotsToken  = 0;
+  const KONAMI    = ['ArrowUp','ArrowUp','ArrowDown','ArrowDown','ArrowLeft','ArrowRight','ArrowLeft','ArrowRight','b','a'];
+  let konamiPos   = 0;
 
   /* ---------------- Хранилище ---------------- */
   function loadSet(key) {
@@ -191,6 +208,10 @@
     bindEvents();
     bindHashChange();
     bindTagbar();
+    bindEggTrigger();
+    bindSlots();
+    bindKonami();
+    restoreBrutal();
     loadSkins();
     fetchProjects();
   }
@@ -209,6 +230,9 @@
     });
 
     grid.addEventListener('click', (e) => {
+      // Клик по «изнанке» карточки закрывает её и не запускает проект
+      if (e.target.closest('.card__json')) return;
+
       const favBtn = e.target.closest('.card__fav');
       if (favBtn) {
         e.stopPropagation();
@@ -229,6 +253,8 @@
         if (proj) openProjectModal(proj);
       }
     });
+
+    bindLongPress();
 
     if (skinsGrid) {
       skinsGrid.addEventListener('click', (e) => {
@@ -270,6 +296,7 @@
 
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        if (slotsEl && !slotsEl.hidden) { closeSlots(); return; }
         if (skinModal && !skinModal.hidden) { closeSkinModal(); return; }
         if (!modal.hidden) { closeProjectModal(); return; }
         if (isTagbarOpen()) { closeTagbar(); return; }
@@ -315,8 +342,52 @@
     });
   }
 
-  /* ---------------- Tagbar ---------------- */
-  function bindTagbar() {
+  /* ---------------- Долгий клик по карточке ---------------- */
+  function bindLongPress() {
+    let pressTimer = null;
+    let pressedCard = null;
+    let longPressed = false;
+
+    const cancel = () => {
+      clearTimeout(pressTimer);
+      pressTimer = null;
+      if (pressedCard) pressedCard.classList.remove('is-pressing');
+      pressedCard = null;
+    };
+
+    grid.addEventListener('pointerdown', (e) => {
+      const card = e.target.closest('.card');
+      if (!card) return;
+      if (e.target.closest('.card__fav, .card__launch, .card__json')) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+      cancel();
+      longPressed = false;
+      pressedCard = card;
+      card.classList.add('is-pressing');
+
+      pressTimer = setTimeout(() => {
+        longPressed = true;
+        card.classList.remove('is-pressing');
+        if (navigator.vibrate) { try { navigator.vibrate(12); } catch (err) {} }
+        rawJsonFor(card);
+      }, 550);
+    });
+
+    ['pointerup', 'pointercancel', 'pointerleave', 'scroll'].forEach((evt) => {
+      grid.addEventListener(evt, cancel);
+    });
+
+    // Гасим обычный клик, если он был продолжением долгого нажатия
+    grid.addEventListener('click', (e) => {
+      if (!longPressed) return;
+      longPressed = false;
+      e.stopPropagation();
+      e.preventDefault();
+    }, true);
+  }
+
+  /* ---------------- Tagbar ---------------- */  function bindTagbar() {
     if (!tagbarTrigger) return;
 
     tagbarTrigger.addEventListener('click', (e) => {
@@ -365,7 +436,10 @@
     if (!tagbarInner) return;
 
     const tagSet = new Set();
-    allProjects.forEach((p) => (p.tags || []).forEach((t) => tagSet.add(t)));
+    allProjects.forEach((p) => {
+      if (p.hidden && !isRevealed(p)) return;
+      (p.tags || []).forEach((t) => tagSet.add(t));
+    });
 
     const html = [`<button class="tag-chip${activeTag === 'all' ? ' is-active' : ''}" data-tag="all" type="button">Все</button>`];
     Array.from(tagSet).sort().forEach((t) => {
@@ -437,7 +511,10 @@
       if (mp && allProjects.length) {
         if (activeView === 'skins') setView('all');
         const proj = allProjects.find((p) => p.id === mp[1]);
-        if (proj) openProjectModal(proj, { updateHash: false });
+        if (proj) {
+          revealProject(proj);
+          openProjectModal(proj, { updateHash: false });
+        }
         return;
       }
       const ms = location.hash.match(/^#skin=(.+)$/);
@@ -472,7 +549,10 @@
       const m = location.hash.match(/^#project=(.+)$/);
       if (m) {
         const proj = allProjects.find((p) => p.id === m[1]);
-        if (proj) openProjectModal(proj, { updateHash: false });
+        if (proj) {
+          revealProject(proj);
+          openProjectModal(proj, { updateHash: false });
+        }
       }
     } catch (err) {
       console.error('Failed to load projects.json:', err);
@@ -511,7 +591,7 @@
 
   /* ---------------- Статистика ---------------- */
   function updateStats() {
-    statTotal.textContent = allProjects.length;
+    statTotal.textContent = allProjects.filter((p) => !p.hidden || isRevealed(p)).length;
     statFav.textContent = favorites.size;
   }
   function updateSkinStats() {
@@ -521,6 +601,9 @@
   /* ---------------- Фильтрация ---------------- */
   function getVisibleProjects() {
     return allProjects.filter((p) => {
+      // Скрытые карточки видны только по прямой ссылке #project=<id>
+      if (p.hidden && !isRevealed(p)) return false;
+
       if (activeView === 'favorites' && !favorites.has(p.id)) return false;
       if (activeView === 'recent' && !recent.includes(p.id)) return false;
 
@@ -576,9 +659,10 @@
     const isFav = favorites.has(p.id);
     const tags = (p.tags || []).map((t) => `<span class="card__tag">${escapeHtml(t)}</span>`).join('');
     const desc = escapeHtml(p.desc || p.description || '');
+    const secret = p.hidden ? ' card--secret' : '';
 
     return `
-      <article class="card card--${color}" data-id="${escapeHtml(p.id)}">
+      <article class="card card--${color}${secret}" data-id="${escapeHtml(p.id)}">
         <button class="card__fav ${isFav ? 'is-fav' : ''}" data-id="${escapeHtml(p.id)}"
                 aria-label="${isFav ? 'Убрать из избранного' : 'В избранное'}">
           ${isFav ? '★' : '☆'}
@@ -976,7 +1060,333 @@
     }
   }
 
-  /* ---------------- Старт ---------------- */
+  /* ==========================================================================
+     ПАСХАЛКИ
+     1. Клик по ✦ в шапке ×3  → слот-машина «Удача»
+     2. Konami-код            → режим «Брутализм 2.0»
+     3. Долгий клик по карточке → raw JSON этой записи
+     4. projects.json: hidden → карточка-призрак по #project=<id>
+     ========================================================================== */
+
+  /* ---------- 4. Карточка-призрак ---------- */
+  const revealed = new Set();
+
+  function isRevealed(proj) {
+    return !proj || !proj.hidden || revealed.has(proj.id);
+  }
+
+  function revealProject(proj) {
+    if (!proj || !proj.hidden || revealed.has(proj.id)) return;
+    revealed.add(proj.id);
+    buildTagBar();
+    updateStats();
+    render();
+    toast('Кто-то нашёл потайную дверь');
+  }
+
+  /* ---------- 3. Долгий клик → raw JSON ---------- */
+  function rawJsonFor(card) {
+    const proj = allProjects.find((p) => p.id === card.dataset.id);
+    if (!proj) return;
+
+    const show = () => {
+      const back = card.querySelector('.card__json');
+      if (!back) return;
+      back.querySelector('pre').textContent = JSON.stringify(proj, null, 2);
+      card.classList.add('is-flipped');
+    };
+    const hide = () => card.classList.remove('is-flipped');
+
+    if (!card.querySelector('.card__json')) {
+      const node = document.createElement('div');
+      node.className = 'card__json';
+      node.innerHTML = '<pre></pre><span class="card__json-hint">клик — закрыть</span>';
+      node.addEventListener('click', (e) => {
+        e.stopPropagation();
+        hide();
+      });
+      card.appendChild(node);
+    }
+    show();
+  }
+
+  /* ---------- 2. Режим «Брутализм 2.0» ---------- */
+  function isBrutal() {
+    return document.body.classList.contains('brutal');
+  }
+
+  function restoreBrutal() {
+    try {
+      if (localStorage.getItem(BRUTAL_KEY) === '1') setBrutal(true, true);
+    } catch (e) {}
+  }
+
+  function setBrutal(on, silent) {
+    document.body.classList.toggle('brutal', on);
+    try {
+      if (on) localStorage.setItem(BRUTAL_KEY, '1');
+      else localStorage.removeItem(BRUTAL_KEY);
+    } catch (e) {}
+    if (!silent) toast(on ? 'Режим брутализма' : 'Брутализм выключен');
+  }
+
+  function bindKonami() {
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && isBrutal()) {
+        setBrutal(false);
+        return;
+      }
+
+      const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (key === KONAMI[konamiPos]) {
+        konamiPos++;
+        if (konamiPos === KONAMI.length) {
+          konamiPos = 0;
+          setBrutal(!isBrutal());
+        }
+      } else {
+        konamiPos = key === KONAMI[0] ? 1 : 0;
+      }
+    });
+  }
+
+  /* ---------- 1. Слот-машина ---------- */
+
+  function bindEggTrigger() {
+    if (!eggTrigger) return;
+
+    eggTrigger.addEventListener('click', (e) => {
+      // ✦ — декоративный знак внутри ссылки на главную, клик по нему не должен уводить
+      e.preventDefault();
+      e.stopPropagation();
+
+      eggClicks++;
+      clearTimeout(eggTimer);
+      eggTimer = setTimeout(() => { eggClicks = 0; }, 1200);
+
+      if (eggClicks >= 3) {
+        eggClicks = 0;
+        clearTimeout(eggTimer);
+        openSlots();
+      } else {
+        eggTrigger.classList.remove('is-tapped');
+        void eggTrigger.offsetWidth;
+        eggTrigger.classList.add('is-tapped');
+      }
+    });
+
+    eggTrigger.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        eggTrigger.click();
+      }
+    });
+  }
+
+  /* Символы барабанов берутся из projects.json — новый проект попадает в слоты сам */
+  function slotCandidates() {
+    return allProjects.filter((p) => !p.hidden);
+  }
+
+  function slotIconHtml(proj) {
+    return pickIconHtml(proj);
+  }
+
+  function randomProject(list) {
+    return list[Math.floor(Math.random() * list.length)];
+  }
+
+  function openSlots() {
+    if (!slotsEl) return;
+    const candidates = slotCandidates();
+    if (candidates.length === 0) {
+      toast('Крутить нечего — нет проектов');
+      return;
+    }
+    slotsToken++;
+    slotsEl.hidden = false;
+    document.body.style.overflow = 'hidden';
+    slotsResult = null;
+    slotsBusy = false;
+    resetLever();
+    if (slotsStatus) slotsStatus.textContent = 'Дёрни ручку — судьба решит за тебя';
+    renderSlotStrips(candidates);
+    if (slotsLever) slotsLever.focus();
+  }
+
+  function closeSlots() {
+    if (!slotsEl || slotsEl.hidden) return;
+    slotsToken++;
+    slotsEl.hidden = true;
+    document.body.style.overflow = '';
+    slotsResult = null;
+    slotsBusy = false;
+    resetLever();
+  }
+
+  function renderSlotStrips(candidates) {
+    if (!slotsEl) return;
+    const list = candidates || slotCandidates();
+    slotsEl.querySelectorAll('.slot-reel__strip').forEach((strip, i) => {
+      const proj = list[i % list.length];
+      strip.innerHTML = slotIconHtml(proj);
+      strip.classList.remove('is-spinning');
+    });
+  }
+
+  function spinReel(strip, finalProj, delay, pool) {
+    return new Promise((resolve) => {
+      strip.classList.add('is-spinning');
+      const stepMs = 60;
+      const duration = 700 + delay;
+      const started = Date.now();
+      const id = setInterval(() => {
+        if (Date.now() - started >= duration) {
+          clearInterval(id);
+          strip.classList.remove('is-spinning');
+          strip.innerHTML = slotIconHtml(finalProj);
+          resolve();
+          return;
+        }
+        strip.innerHTML = slotIconHtml(randomProject(pool));
+      }, stepMs);
+    });
+  }
+
+  async function spinSlots() {
+    if (slotsBusy || !slotsEl || slotsEl.hidden) return;
+    const pool = slotCandidates();
+    if (pool.length === 0) return;
+
+    const token = slotsToken;
+    slotsBusy = true;
+    if (slotsStatus) slotsStatus.textContent = 'Крутим…';
+    pullLever(true);
+
+    // Первый барабан — сам проект, остальные — случайные проекты из пула
+    const winner = randomProject(pool);
+    const reels = slotsEl.querySelectorAll('.slot-reel__strip');
+    const shown = [winner, randomProject(pool), randomProject(pool)];
+
+    await Promise.all([
+      spinReel(reels[0], shown[0], 0, pool),
+      spinReel(reels[1], shown[1], 180, pool),
+      spinReel(reels[2], shown[2], 360, pool)
+    ]);
+
+    if (token !== slotsToken) return; // слоты закрыли во время прокрутки
+
+    pullLever(false);
+    slotsBusy = false;
+    slotsResult = winner;
+
+    const jackpot = shown[0].id === shown[1].id && shown[1].id === shown[2].id;
+    if (slotsStatus) {
+      slotsStatus.textContent = jackpot
+        ? '777 · джекпот: ' + winner.name
+        : 'Выпало: ' + winner.name;
+    }
+    toast(jackpot ? '777 · джекпот' : 'Выпало: ' + winner.name);
+
+    // Игра открывается сама
+    setTimeout(() => {
+      if (token !== slotsToken) return;
+      const proj = winner;
+      closeSlots();
+      openProjectModal(proj);
+    }, 900);
+  }
+
+  /* ---------- Ручка ---------- */
+  function pullLever(pulled) {
+    if (!slotsEl) return;
+    const machine = slotsEl.querySelector('.slots__machine');
+    if (machine) machine.classList.toggle('is-pulled', !!pulled);
+    const arm = slotsEl.querySelector('.lever__arm');
+    if (arm) arm.style.transform = '';
+  }
+
+  function resetLever() {
+    if (!slotsEl) return;
+    const machine = slotsEl.querySelector('.slots__machine');
+    if (machine) {
+      machine.classList.remove('is-pulled', 'is-dragging');
+    }
+    const arm = slotsEl.querySelector('.lever__arm');
+    if (arm) arm.style.transform = '';
+  }
+
+  function bindLever() {
+    if (!slotsLever || !slotsEl) return;
+    const arm = slotsEl.querySelector('.lever__arm');
+    const machine = slotsEl.querySelector('.slots__machine');
+    if (!arm || !machine) return;
+
+    const MAX_DEG = 52;
+    const TRIGGER_DEG = 26;
+    let dragging = false;
+    let startY = 0;
+    let deg = 0;
+
+    const setDeg = (value) => {
+      deg = Math.max(0, Math.min(MAX_DEG, value));
+      arm.style.transform = `rotate(${deg}deg)`;
+    };
+
+    slotsLever.addEventListener('pointerdown', (e) => {
+      if (slotsBusy) return;
+      e.preventDefault();
+      dragging = true;
+      startY = e.clientY;
+      machine.classList.add('is-dragging');
+      setDeg(0);
+      try { slotsLever.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+
+    slotsLever.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const dy = e.clientY - startY;
+      setDeg((dy / 140) * MAX_DEG);
+    });
+
+    const release = () => {
+      if (!dragging) return;
+      dragging = false;
+      machine.classList.remove('is-dragging');
+      const triggered = deg >= TRIGGER_DEG;
+      if (triggered) {
+        spinSlots();
+      } else {
+        setDeg(0);
+      }
+    };
+
+    slotsLever.addEventListener('pointerup', release);
+    slotsLever.addEventListener('pointercancel', release);
+
+    // Клик по ручке и Enter/Space — тоже бросок
+    slotsLever.addEventListener('click', (e) => {
+      if (e.detail === 0) spinSlots(); // клавиатура
+    });
+    slotsLever.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        spinSlots();
+      }
+    });
+  }
+
+  function bindSlots() {
+    if (!slotsEl) return;
+
+    slotsEl.addEventListener('click', (e) => {
+      if (e.target.closest('[data-slots-close]')) closeSlots();
+    });
+
+    bindLever();
+  }
+
+  /* ---------- Старт ---------- */
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);
   } else {

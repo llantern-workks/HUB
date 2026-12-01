@@ -61,11 +61,19 @@
         fill="none" stroke="currentColor" stroke-width="2.2"
         stroke-linejoin="round"/>
 </symbol>
+
+<symbol id="g-secret" viewBox="0 0 32 32">
+    <circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" stroke-width="2.5"/>
+    <path d="M12.4 12.2c0-2 1.6-3.4 3.6-3.4s3.6 1.3 3.6 3.2c0 1.6-1 2.4-2.3 3.1-1 .6-1.4 1.2-1.4 2.3v.6"
+          fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+    <circle cx="16" cy="22.6" r="1.5" fill="currentColor"/>
+</symbol>
 </svg>
 <!-- ═══════════ ШАПКА ═══════════ -->
 <header class="hub-header">
   <a class="brand" href="./" aria-label="На главную">
-    <span class="brand__mark">✦</span>
+    <span class="brand__mark" id="egg-trigger" role="button" tabindex="0"
+          aria-label="Знак хаба" title="✦">✦</span>
     <span class="brand__name">Проекты</span>
   </a>
 
@@ -250,6 +258,33 @@
 
 <!-- ═══════════ TOAST ═══════════ -->
 <div class="toast" id="toast" hidden></div>
+
+<!-- ═══════════ ПАСХАЛКА: СЛОТ-МАШИНА ═══════════ -->
+<div class="slots" id="slots" hidden role="dialog" aria-modal="true" aria-labelledby="slots-title">
+  <div class="slots__backdrop" data-slots-close="1"></div>
+  <div class="slots__machine">
+    <div class="slots__panel">
+      <div class="slots__header">
+        <span class="slots__title" id="slots-title">Удача</span>
+        <button class="slots__close" data-slots-close="1" aria-label="Закрыть">×</button>
+      </div>
+      <div class="slots__body">
+        <div class="slots__reels">
+          <div class="slot-reel"><span class="slot-reel__strip"></span></div>
+          <div class="slot-reel"><span class="slot-reel__strip"></span></div>
+          <div class="slot-reel"><span class="slot-reel__strip"></span></div>
+        </div>
+        <div class="slots__status" id="slots-status">Дёрни ручку — судьба решит за тебя</div>
+      </div>
+    </div>
+
+    <button class="lever" id="slots-lever" type="button"
+            aria-label="Дёрнуть ручку — запустить слот-машину">
+      <span class="lever__track"></span>
+      <span class="lever__arm"><span class="lever__knob"></span></span>
+    </button>
+  </div>
+</div>
 
 <script src="hub.js"></script>
 </body>
