@@ -35,7 +35,7 @@ var Game = {
   maxProjectiles: 150,
   maxEnemyProjectiles: 60,
   maxDamageTexts: 40,
-  maxEnemies: 30,
+  maxEnemies: 60,
   vignetteCanvas: null,
   _bloodMoonCanvas: null,
   _hurtFlashCanvas: null,
@@ -48,6 +48,26 @@ var Game = {
   currentCritStreak: 0,
   bossesKilled: 0,
   bloodMoonsSurvived: 0,
+  pendingRunes: 0,
+  runeChoices: [],
+  relicChoices: [],
+  reactionCount: 0,
+  _lastTapTime: 0,
+  autoAim: true,
+  /* Зоны опасности арены (лужи/стены/кольца боссов) */
+  hazards: [],
+  maxHazards: 14,
+  /* Статусы игрока для HUD: яд, ожог, шок — короткие, не массив */
+  playerStatuses: { poison: 0, burn: 0, shock: 0, exposed: 0 },
+  /* Прогресс волны для HUD */
+  waveTotal: 0,
+  waveKills: 0,
+  /* Причина смерти */
+  deathCause: '',
+  deathCauseIcon: '☠',
+  deathCauseKind: 'unknown',
+  /* Ключевые руны: счётчик стеков для индикации */
+  keyRuneCount: 0,
 
   init: function () {
     this.canvas = document.getElementById('game');
@@ -264,6 +284,31 @@ var Game = {
     if (this.pauseBtn) {
       this.pauseBtn.addEventListener('click', function () { self.togglePause(); });
     }
+    var dashBtn = document.getElementById('btn-dash');
+    this.dashBtn = dashBtn;
+    if (dashBtn) {
+      var dashPress = function (e) {
+        e.preventDefault(); e.stopPropagation();
+        Audio2.unlock();
+        self.tryDash();
+      };
+      dashBtn.addEventListener('touchstart', dashPress, { passive: false });
+      dashBtn.addEventListener('mousedown', dashPress);
+    }
+    var aimBtn = document.getElementById('btn-autoaim');
+    if (aimBtn) {
+      var syncAim = function () {
+        self.autoAim = !self.autoAim;
+        Storage.set('arcanum_autoaim', self.autoAim ? '1' : '0');
+        aimBtn.textContent = self.autoAim ? '🎯 АВТО' : '🎯 ВРУЧНУЮ';
+        aimBtn.classList.toggle('off', !self.autoAim);
+        Audio2.uiClick();
+        Utils.vibrate(15);
+      };
+      aimBtn.textContent = this.autoAim ? '🎯 АВТО' : '🎯 ВРУЧНУЮ';
+      aimBtn.classList.toggle('off', !this.autoAim);
+      aimBtn.addEventListener('click', syncAim);
+    }
     for (var j = 0; j < this.spellBtns.length; j++) {
       (function (idx) {
         var btn = self.spellBtns[idx];
@@ -370,10 +415,68 @@ var Game = {
     Book.show();
   },
 
+  showRelicChoice: function () {
+    var taken = (this.player && this.player.relics) || [];
+    var pool = [];
+    for (var i = 0; i < RELICS.length; i++) {
+      if (taken.indexOf(RELICS[i].id) === -1) pool.push(RELICS[i]);
+    }
+    if (pool.length === 0) return;
+    this.relicChoices = Utils.shuffle(pool.slice()).slice(0, 2);
+
+    var list = document.getElementById('relic-list');
+    if (!list) return;
+    list.innerHTML = '';
+    var self = this;
+    for (var c = 0; c < this.relicChoices.length; c++) {
+      (function (idx) {
+        var relic = self.relicChoices[idx];
+        var card = document.createElement('button');
+        card.className = 'relic-card';
+        card.innerHTML =
+          '<span class="relic-icon">' + relic.icon + '</span>' +
+          '<span class="relic-body">' +
+            '<span class="relic-name">' + relic.name + '</span>' +
+            '<span class="relic-desc">' + relic.desc + '</span>' +
+          '</span>';
+        var pick = function (ev) {
+          ev.preventDefault(); ev.stopPropagation();
+          self.applyRelic(idx);
+        };
+        card.addEventListener('click', pick);
+        card.addEventListener('touchstart', pick, { passive: false });
+        list.appendChild(card);
+      })(c);
+    }
+
+    this.setState('relic');
+    Audio2.achievement();
+  },
+
+  applyRelic: function (idx) {
+    var relic = this.relicChoices[idx];
+    if (!relic || !this.player) return;
+    var p = this.player;
+    relic.apply(p);
+    if (!p.relics) p.relics = [];
+    p.relics.push(relic.id);
+
+    Audio2.buy();
+    Utils.vibrate(50);
+    this.spawnReactionLabel(p.x, p.y - p.radius - 12, relic.name.toUpperCase(), '#b56bff');
+    if (!this.performanceMode) {
+      this.particles.push(new RingParticle(p.x, p.y, 140, 0.6, '#b56bff', 4));
+    }
+    this.refreshDashButton();
+    this.setState('playing');
+    /* После реликвии сразу выдаём карточки волны */
+    this.showUpgrades();
+  },
+
   setState: function (s) {
     this.state = s;
-    var map = { menu: 'screen-menu', class: 'screen-class', upgrade: 'screen-upgrade', paused: 'screen-pause', over: 'screen-over', book: 'screen-book', playing: null };
-    var ids = ['screen-menu', 'screen-class', 'screen-upgrade', 'screen-pause', 'screen-over', 'screen-book'];
+    var map = { menu: 'screen-menu', class: 'screen-class', upgrade: 'screen-upgrade', runes: 'screen-runes', relic: 'screen-relic', paused: 'screen-pause', over: 'screen-over', book: 'screen-book', playing: null };
+    var ids = ['screen-menu', 'screen-class', 'screen-upgrade', 'screen-runes', 'screen-relic', 'screen-pause', 'screen-over', 'screen-book'];
     for (var i = 0; i < ids.length; i++) {
       var el = document.getElementById(ids[i]);
       if (el) el.classList.remove('active');
@@ -407,6 +510,16 @@ var Game = {
         var x = t.clientX, y = t.clientY;
         var side = x < self.W * 0.5 ? 'left' : 'right';
         if (self._isOverUI(x, y)) continue;
+        /* Двойной тап по левой половине — рывок в сторону движения */
+        if (side === 'left') {
+          var now = performance.now();
+          if (now - self._lastTapTime < 300) {
+            self.tryDash();
+            self._lastTapTime = 0;
+          } else {
+            self._lastTapTime = now;
+          }
+        }
         if (side === 'left' && self.moveTouchId === null) {
           self.moveTouchId = t.identifier;
           self.touches[t.identifier] = { x: x, y: y, startX: x, startY: y };
@@ -491,6 +604,19 @@ var Game = {
       if (e.key === 'Escape') {
         if (self.state === 'playing') self.pause();
         else if (self.state === 'book') Book.closeBook();
+        return;
+      }
+      if (self.state !== 'playing') return;
+      if (e.repeat) return;
+      if (e.code === 'Space' || e.key === ' ') {
+        e.preventDefault();
+        self.tryDash();
+        return;
+      }
+      var num = parseInt(e.key, 10);
+      if (num >= 1 && num <= 5) {
+        e.preventDefault();
+        self.castSpell(num - 1);
       }
     });
     window.addEventListener('keyup', function (e) { self.keys[e.key.toLowerCase()] = false; });
@@ -501,6 +627,8 @@ var Game = {
     if (!el) return false;
     while (el) {
       if (el.id === 'btn-pause') return true;
+      if (el.id === 'btn-dash') return true;
+      if (el.id === 'btn-autoaim') return true;
       if (el.className && typeof el.className === 'string' && el.className.indexOf('spell-btn') !== -1) return true;
       el = el.parentNode;
     }
@@ -566,6 +694,7 @@ var Game = {
       if (d > maxRange) continue;
       var score = d;
       if (e.isBoss) score *= 0.5;
+      if (e.isElite) score *= 0.75;
       if (preferAngle !== undefined && coneRad !== undefined) {
         var a = Math.atan2(e.y - y, e.x - x);
         var diff = Math.abs(Utils.angleDiff(a, preferAngle));
@@ -577,19 +706,135 @@ var Game = {
     return best;
   },
 
+  /* Ближайший враг без конуса — для наведения заклинаний и базовой атаки.
+     Игроку не нужно целиться: мы всегда бьём туда, где есть живая цель. */
+  nearestEnemy: function (x, y, maxRange) {
+    var best = null, bestD = Infinity;
+    for (var i = 0; i < this.enemies.length; i++) {
+      var e = this.enemies[i];
+      if (e.dead) continue;
+      var d = Utils.dist(x, y, e.x, e.y);
+      if (d > maxRange) continue;
+      var score = e.isBoss ? d * 0.55 : d;
+      if (score < bestD) { bestD = score; best = e; }
+    }
+    return best;
+  },
+
+  /* Угол каста: если включён автоприцел и есть цель — ведём на неё,
+     иначе — по направлению взгляда/движения. Возвращает {angle, target}. */
+  resolveCast: function (maxRange, manual) {
+    var p = this.player;
+    var aimAngle = this.getAimAngle();
+    if (!p) return { angle: aimAngle, target: null };
+    if (manual) {
+      var t0 = this.findAutoAimTarget(p.x, p.y, maxRange, aimAngle, Math.PI * 0.85);
+      return { angle: t0 ? Math.atan2(t0.y - p.y, t0.x - p.x) : aimAngle, target: t0 };
+    }
+    var t = this.nearestEnemy(p.x, p.y, maxRange);
+    if (t) return { angle: Math.atan2(t.y - p.y, t.x - p.x), target: t };
+    return { angle: aimAngle, target: null };
+  },
+
+  tryDash: function () {
+    if (this.state !== 'playing' || !this.player || this.player.dead) return;
+    var p = this.player;
+    var mv = this.readMovement();
+    var angle;
+    if (Math.abs(mv.x) > 0.1 || Math.abs(mv.y) > 0.1) angle = Math.atan2(mv.y, mv.x);
+    else angle = this.getAimAngle();
+    if (!p.dash(angle)) { Utils.vibrate(15); return; }
+    Audio2.teleport();
+    Utils.vibrate(25);
+    p.invulnTimer = Math.max(p.invulnTimer, 0.2);
+    if (!this.performanceMode) {
+      this.particles.push(new RingParticle(p.x, p.y, 46, 0.3, '#8ad4ff', 3));
+      for (var i = 0; i < 8; i++) {
+        var a = angle + Math.PI + (Math.random() - 0.5) * 1.2;
+        var s = 90 + Math.random() * 120;
+        this.particles.push(new Particle(p.x, p.y, Math.cos(a) * s, Math.sin(a) * s,
+          0.32, Math.random() < 0.5 ? '#8ad4ff' : '#ffffff', 2 + Math.random() * 2));
+      }
+    }
+  },
+
+  /* Реакция стихий: визуал + урон по площади. Вызывается из Enemy._resolve. */
+  onReaction: function (enemy, kind, dmg, radius) {
+    var def = REACTIONS[kind];
+    if (!def) return;
+    var p = this.player;
+    this.reactionCount++;
+    var col = def.color;
+
+    if (dmg > 0) {
+      var isCrit = p && Math.random() < p.critChance;
+      if (isCrit) this.registerCrit(); else this.registerNonCrit();
+      var finalDmg = enemy.hurt(isCrit ? dmg * p.critMul : dmg);
+      this.spawnDamageText(enemy.x, enemy.y - enemy.radius, finalDmg, isCrit, col);
+      this.spawnReactionLabel(enemy.x, enemy.y - enemy.radius - 16, def.label, col);
+      if (p) this.applyLifesteal(finalDmg);
+      if (enemy.dead) this.onEnemyDeath(enemy);
+    } else {
+      this.spawnReactionLabel(enemy.x, enemy.y - enemy.radius - 16, def.label, col);
+    }
+
+    if (radius > 0) {
+      for (var i = 0; i < this.enemies.length; i++) {
+        var e = this.enemies[i];
+        if (e === enemy || e.dead) continue;
+        var d = Utils.dist(enemy.x, enemy.y, e.x, e.y);
+        if (d < radius + e.radius) {
+          var splash = e.hurt(dmg * 0.5);
+          this.spawnDamageText(e.x, e.y - e.radius, splash, false, col);
+          e.knockback(Math.atan2(e.y - enemy.y, e.x - enemy.x), 140);
+          if (e.dead) this.onEnemyDeath(e);
+        }
+      }
+    }
+
+    if (!this.performanceMode) {
+      this.particles.push(new RingParticle(enemy.x, enemy.y, Math.max(radius, 46), 0.35, col, 3));
+      for (var k = 0; k < 10; k++) {
+        var a2 = Math.random() * 6.2832;
+        var s2 = 70 + Math.random() * 140;
+        this.particles.push(new Particle(enemy.x, enemy.y,
+          Math.cos(a2) * s2, Math.sin(a2) * s2, 0.4, col, 2 + Math.random() * 2));
+      }
+    }
+    this.shake(3);
+    Audio2.enemyHit();
+  },
+
+  spawnReactionLabel: function (x, y, text, color) {
+    if (this.damageTexts.length >= (this.performanceMode ? 20 : 40)) return;
+    this.damageTexts.push({
+      x: x, y: y, vx: 0, vy: -60, gravity: 40,
+      life: 0.7, maxLife: 0.7,
+      text: text, color: color, crit: false, label: true, rot: 0
+    });
+  },
+
   applyClassModifiers: function (p) {
     var cls = this.mageClass;
     if (!cls) return;
     if (cls === 'pyromancer') {
       p.damageMul *= 1.15;
       p.metaFireBurn += 4;
+      /* Пиромант: огонь распространяется — гибель горящего поджигает соседей */
+      p.classBurnSpread = 78;
     } else if (cls === 'cryomancer') {
       p.metaNovaDmg += 0.5;
+      p.slowVuln = Math.max(p.slowVuln, 1.5);
+      /* Криомант: заморозка добивает — замедлённый враг ниже 22% HP разбивается */
+      p.frozenExecute = 0.22;
     } else if (cls === 'electromancer') {
       p.critChance += 0.20;
       p.manaRegen *= 0.8;
       p.metaChainRange += 60;
       p.chainMaxJumps = 6;
+      /* Электромант: цепь растёт с каждым убийством */
+      p.chainKillBonus = 0;
+      p.chainScaling = true;
     }
   },
 
@@ -649,14 +894,104 @@ var Game = {
     this.currentCritStreak = 0;
     this.bossesKilled = 0;
     this.bloodMoonsSurvived = 0;
+    this.pendingRunes = 0;
+    this.runeChoices = [];
+    this.reactionCount = 0;
+    this._lastTapTime = 0;
+    this._playerPoison = 0;
+    this._playerPoisonDps = 0;
+    this.hazards = [];
+    this.playerStatuses = { poison: 0, burn: 0, shock: 0, exposed: 0 };
+    this.waveTotal = 0;
+    this.waveKills = 0;
+    this.deathCause = '';
+    this.deathCauseIcon = '☠';
+    this.deathCauseKind = 'unknown';
+    this.keyRuneCount = 0;
+    this.relicChoices = [];
+    this.autoAim = Storage.get('arcanum_autoaim', '1') !== '0';
 
     this.setState('playing');
     this.updateSpellButtons();
+    this.refreshDashButton();
     this.startWave();
   },
 
-  pause: function () { if (this.state === 'playing') this.setState('paused'); },
+  pause: function () { if (this.state === 'playing') { this.renderPauseBuild(); this.setState('paused'); } },
   resume: function () { if (this.state === 'paused') this.setState('playing'); },
+
+  /* Пауза — это витрина билда: без неё к 20-й волне игрок не помнит,
+     что собрал, и не может осознанно строить архетип. */
+  renderPauseBuild: function () {
+    var el = document.getElementById('pause-build');
+    if (!el) return;
+    var p = this.player;
+    if (!p) { el.innerHTML = ''; return; }
+    var html = '';
+
+    var relicHtml = '';
+    var relics = p.relics || [];
+    for (var i = 0; i < relics.length; i++) {
+      var rd = null;
+      for (var j = 0; j < RELICS.length; j++) if (RELICS[j].id === relics[i]) { rd = RELICS[j]; break; }
+      if (rd) relicHtml += '<span class="build-chip relic" title="' + rd.desc + '">' + rd.icon + ' ' + rd.name + '</span>';
+    }
+    html += '<div class="build-row"><span class="build-label">Реликвии</span><span class="build-chips">' +
+      (relicHtml || '<span class="build-empty">нет</span>') + '</span></div>';
+
+    var evoHtml = '';
+    for (var k = 0; k < EVOLUTIONS.length; k++) {
+      var ev = EVOLUTIONS[k];
+      if (p.evolutions && p.evolutions[ev.id]) {
+        evoHtml += '<span class="build-chip evo">' + ev.icon + ' ' + ev.name + '</span>';
+      }
+    }
+    html += '<div class="build-row"><span class="build-label">Эволюции</span><span class="build-chips">' +
+      (evoHtml || '<span class="build-empty">нет</span>') + '</span></div>';
+
+    var keyHtml = '', runeHtml = '';
+    var ids = p.keyRuneIds || [];
+    for (var ki = 0; ki < ids.length; ki++) {
+      for (var kj = 0; kj < KEY_RUNES.length; kj++) {
+        if (KEY_RUNES[kj].id === ids[ki]) {
+          keyHtml += '<span class="build-chip key">' + KEY_RUNES[kj].icon + ' ' + KEY_RUNES[kj].name + '</span>';
+        }
+      }
+    }
+    var counts = p.runeCounts || {};
+    for (var rid in counts) {
+      for (var rj = 0; rj < RUNES.length; rj++) {
+        if (RUNES[rj].id === rid) {
+          var n = counts[rid];
+          runeHtml += '<span class="build-chip rune">' + RUNES[rj].icon + ' ' + RUNES[rj].name + (n > 1 ? ' ×' + n : '') + '</span>';
+          break;
+        }
+      }
+    }
+    html += '<div class="build-row"><span class="build-label">Руны</span><span class="build-chips">' +
+      (keyHtml + runeHtml || '<span class="build-empty">нет</span>') + '</span></div>';
+
+    var stats = [];
+    stats.push('Урон ×' + p.damageMul.toFixed(2));
+    stats.push('Крит ' + Math.round(p.critChance * 100) + '%');
+    stats.push('Кд ×' + p.cooldownMul.toFixed(2));
+    stats.push('HP ' + Math.round(p.maxHp));
+    stats.push('Снаряды ' + p.projectiles);
+    html += '<div class="build-row"><span class="build-label">Статы</span><span class="build-chips">' +
+      stats.map(function (s) { return '<span class="build-chip stat">' + s + '</span>'; }).join('') + '</span></div>';
+
+    var cls = null;
+    for (var ci = 0; ci < MAGE_CLASSES.length; ci++) {
+      if (MAGE_CLASSES[ci].id === this.mageClass) { cls = MAGE_CLASSES[ci]; break; }
+    }
+    html += '<div class="build-row"><span class="build-label">Волна</span><span class="build-chips">' +
+      '<span class="build-chip stat">' + this.wave + '</span>' +
+      '<span class="build-chip stat">убито ' + this.runKills + '</span>' +
+      (cls ? '<span class="build-chip stat" style="color:' + cls.color + '">' + cls.icon + ' ' + cls.name + '</span>' : '') +
+      '</span></div>';
+
+    el.innerHTML = html;
+  },
   togglePause: function () {
     if (this.state === 'playing') this.pause();
     else if (this.state === 'paused') this.resume();
@@ -669,6 +1004,10 @@ var Game = {
       Storage.set('arcanum_best', this.best);
     }
     var earned = Math.floor(this.score / 60) + this.wave * 3;
+    /* Реликвия «Сосуд душ» умножает добычу забега */
+    if (this.player && this.player.relicSoulMul) {
+      earned = Math.round(earned * this.player.relicSoulMul);
+    }
     this.meta.souls += earned;
     this.meta.totalSouls += earned;
     this.meta.totalKillsAllTime = (this.meta.totalKillsAllTime || 0) + this.runKills;
@@ -688,13 +1027,80 @@ var Game = {
     }
     var soulsEl = document.getElementById('over-souls');
     if (soulsEl) soulsEl.textContent = '+' + earned;
+
+    /* Причина смерти: одна строка, из последнего полученного урона.
+       Без этого «ТЫ ПАЛ» не отвечает на главный вопрос — почему. */
+    var causeEl = document.getElementById('over-cause');
+    if (causeEl) {
+      var lh = this.player && this.player.lastHurt;
+      var causeName = this.deathCause;
+      var causeIcon = this.deathCauseIcon || '☠';
+      var causeKind = this.deathCauseKind || 'unknown';
+      var danger = '#ff5b6e';
+      if (!causeName && lh) {
+        causeName = (lh.src && (lh.src.bossName || (lh.src.base && lh.src.base.name) || lh.src.name)) || 'Неизвестно';
+        causeIcon = lh.icon || '☠';
+      }
+      if (this.deathCauseKind === 'poison' || (lh && lh.src && lh.src.name === 'Яд')) {
+        causeKind = 'poison';
+        causeIcon = '☠';
+      }
+      if (!causeName) { causeName = 'Неизвестно'; }
+      var extra = '';
+      if (this.bloodMoonActive) extra = 'Кровавая луна ×4 · ';
+      else if (this.bossActive) extra = 'Босс на арене · ';
+      causeEl.innerHTML =
+        '<span class="cause-icon">' + causeIcon + '</span>' +
+        '<span class="cause-body">' +
+          '<span class="cause-label">ПРИЧИНА СМЕРТИ</span>' +
+          '<span class="cause-name">' + extra + this.causeText(causeKind, causeName) + '</span>' +
+        '</span>';
+      causeEl.className = 'death-cause kind-' + causeKind;
+    }
+
     this.setState('over');
     Music.play('menu');
   },
 
-  onPlayerDamaged: function () {
+  /* Пояснение к причине: игрок должен понять, что именно его убило */
+  causeText: function (kind, name) {
+    if (kind === 'poison') return 'Яд · ' + name;
+    if (kind === 'boss') return 'добил ' + name;
+    if (kind === 'bloodmoon') return 'Кровавая луна · ' + name;
+    if (kind === 'hazard') return 'зона · ' + name;
+    return name;
+  },
+
+  /* Нормализованный источник урона — единый формат для HUD и экрана смерти.
+     name/icon/kind, чтобы строка «причина смерти» не собиралась из угадываний. */
+  srcFromEnemy: function (e) {
+    if (!e) return { name: 'Враг', icon: '💥', kind: 'enemy' };
+    if (e.isBoss) return { name: e.bossName || 'Босс', icon: '👹', kind: 'boss' };
+    var base = e.base || ENEMY_TYPES[e.type] || {};
+    var nm = base.name || 'Враг';
+    if (e.isElite) nm = 'Элита · ' + nm + (e.affix ? ' (' + (ELITE_AFFIXES[e.affix] ? ELITE_AFFIXES[e.affix].name : '') + ')' : '');
+    return { name: nm, icon: e.isElite ? '☠' : '👺', kind: 'enemy' };
+  },
+
+  srcFromHazard: function (hz) {
+    return { name: hz && hz.name ? hz.name : 'Опасная зона', icon: (hz && hz.icon) || '☠', kind: 'hazard' };
+  },
+
+  onPlayerDamaged: function (src) {
     this.currentWaveTookDamage = true;
     this.currentCritStreak = 0;
+    /* Запоминаем причину: экран смерти объясняет, а не просто считает */
+    if (src && src.name) {
+      this.deathCause = src.name;
+      this.deathCauseIcon = src.icon || '☠';
+      this.deathCauseKind = src.kind || 'enemy';
+      return;
+    }
+    if (this.bloodMoonActive && !this.deathCause) {
+      this.deathCause = 'Кровавая луна';
+      this.deathCauseIcon = '🌑';
+      this.deathCauseKind = 'bloodmoon';
+    }
   },
 
   registerCrit: function () {
@@ -760,6 +1166,7 @@ var Game = {
     this.wave++;
     this.waveActive = true;
     this.currentWaveTookDamage = false;
+    this.waveKills = 0;
 
     if (this.wave >= 4 && this.wave % 5 !== 0) {
       if (Math.random() < 0.25) {
@@ -789,7 +1196,9 @@ var Game = {
     } else {
       this.spawnQueue = this.buildWave(this.wave);
     }
-    this.spawnTimer = 0.4;
+    /* Всего врагов волны — знаменатель для полосы прогресса */
+    this.waveTotal = this.spawnQueue.length + (this.wave % 5 === 0 ? 1 : 0);
+    this.spawnTimer = 0.15;
   },
 
   spawnBoss: function () {
@@ -807,31 +1216,62 @@ var Game = {
     this.screenFlashColor = boss.hexToRgba(boss.bossColor, 0.45);
     Audio2.bossAppear();
     Utils.vibrate(150);
-    for (var i = 0; i < 3; i++) {
-      this.particles.push(new RingParticle(x, y, 100 + i * 60, 0.9, boss.bossColor, 4));
+    for (var i = 0; i < 4; i++) {
+      this.particles.push(new RingParticle(x, y, 90 + i * 55, 0.9 + i * 0.1, boss.bossColor, 5 - i));
+    }
+    /* Столб энергии на месте появления — босса видно издалека */
+    for (var k = 0; k < 22; k++) {
+      var ka = (k / 22) * 6.2832;
+      var ks = 90 + Math.random() * 150;
+      this.particles.push(new Particle(x, y, Math.cos(ka) * ks, Math.sin(ka) * ks,
+        0.7 + Math.random() * 0.4, k % 2 ? boss.bossColor : '#ffffff', 3 + Math.random() * 2));
     }
     Music.play('boss');
   },
 
   getMaxEnemiesForCurrentWave: function () {
-    return this.bloodMoonActive ? 22 : this.maxEnemies;
+    /* Потолок одновременно живущих врагов: 34 на старте, до 70 к 25-й волне.
+       Спавн идёт порциями (3 за тик), поэтому это реально достижимо. */
+    var base = 40 + Math.min(46, this.wave * 2.4);
+    if (this.bloodMoonActive) base = Math.round(base * 0.85);
+    return Math.round(base);
   },
 
   buildWave: function (wave) {
     var list = [];
-    var budget = Math.min(4 + wave * 1.9, 26);
-    var pool = ['imp'];
+    /* Бюджет волны: заметно жирнее прежнего, плюс мягкий рост после 20-й */
+    var budget = 8 + wave * 5.5;
+    if (wave > 20) budget *= Math.pow(1.12, wave - 20);
+    budget = Math.min(budget, 220);
+
+    var pool = ['imp', 'imp'];
     if (wave >= 2) pool.push('wraith');
     if (wave >= 3) pool.push('shade');
     if (wave >= 4) pool.push('brute');
+    if (wave >= 6) pool.push('acolyte');
+
     var spent = 0, guard = 0;
-    while (spent < budget && guard++ < 400) {
+    var avgCost = 1;
+    while (spent < budget && guard++ < 900) {
       var type = Utils.pick(pool);
       var cost = ENEMY_TYPES[type].hp / 22;
-      if (spent + cost > budget + 2) break;
+      /* Раньше жадный break останавливал набор на первом «дорогом» ролле
+         и волна недобирала врагов — берём до упора, пока хватает бюджета */
+      if (spent + cost > budget + 2) {
+        /* Пробуем дешёвый тип, чтобы не терять оставшийся бюджет впустую */
+        var cheapOk = false;
+        for (var pi = 0; pi < pool.length; pi++) {
+          var c2 = ENEMY_TYPES[pool[pi]].hp / 22;
+          if (spent + c2 <= budget + 2) {
+            list.push(pool[pi]); spent += c2; cheapOk = true; break;
+          }
+        }
+        if (!cheapOk) break;
+        continue;
+      }
       list.push(type); spent += cost;
     }
-    var minCount = Math.min(5 + Math.floor(wave * 0.6), 22);
+    var minCount = Math.min(12 + Math.floor(wave * 1.6), 64);
     while (list.length < minCount) list.push('imp');
     var cap = this.getMaxEnemiesForCurrentWave();
     while (list.length > cap) list.pop();
@@ -841,13 +1281,15 @@ var Game = {
 
   spawnEnemy: function (type) {
     var p = this.player;
-    var minR = Math.max(this.W, this.H) * 0.62;
-    var maxR = minR + 160;
+    /* Спавн ближе к игроку: с 0.62 экрана до 0.46 — враги вступают в бой
+       почти сразу, а не идут через полэкрана. Разброс тоже меньше. */
+    var minR = Math.max(this.W, this.H) * 0.46;
+    var maxR = minR + 110;
     var a = Math.random() * 6.2832;
     var r = minR + Math.random() * (maxR - minR);
     var x = p.x + Math.cos(a) * r;
     var y = p.y + Math.sin(a) * r;
-    var eliteChance = Math.min(0.20, 0.08 + this.wave * 0.002);
+    var eliteChance = Math.min(0.26, 0.08 + this.wave * 0.004);
     var isElite = Math.random() < eliteChance;
     var enemy = new Enemy(x, y, type, this.wave, isElite);
     if (this.bloodMoonActive) {
@@ -874,13 +1316,15 @@ var Game = {
     if (this.spawnQueue.length > 0) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
-        var count = Math.min(this.spawnQueue.length, 2);
-        var cap = this.getMaxEnemiesForCurrentWave() + 5;
+        var count = Math.min(this.spawnQueue.length, 5);
+        var cap = this.getMaxEnemiesForCurrentWave() + 8;
         for (var i = 0; i < count; i++) {
           if (this.enemies.length >= cap) break;
           this.spawnEnemy(this.spawnQueue.shift());
         }
-        this.spawnTimer = Math.max(0.35, 0.85 - this.wave * 0.01);
+        /* Раньше волна растекалась по 0.7с на порцию из 2-3 врагов — отсюда
+           ощущение «долгих» первых волн. Теперь пачка из 5 каждые 0.16с. */
+        this.spawnTimer = Math.max(0.12, 0.34 - this.wave * 0.008);
       }
     } else if (this.enemies.length === 0) {
       this.waveActive = false;
@@ -899,7 +1343,119 @@ var Game = {
       this.checkAchievements();
 
       Audio2.levelUp(); Utils.vibrate(40);
-      this.showUpgrades();
+      /* Сначала раздаём накопленные руны уровня, потом карточки волны */
+      if (this.pendingRunes > 0) this.showRunes();
+      else this.showUpgrades();
+    }
+  },
+
+  showRunes: function () {
+    var lvlEl = document.getElementById('rune-level');
+    if (lvlEl && this.player) lvlEl.textContent = this.player.level;
+    var takenKeys = (this.player.keyRunes || 0);
+    var available = [];
+    for (var i = 0; i < RUNES.length; i++) {
+      var r = RUNES[i];
+      if (r.maxStacks) {
+        var cur = (this.player.runeCounts && this.player.runeCounts[r.id]) || 0;
+        if (cur >= r.maxStacks) continue;
+      }
+      available.push(r);
+    }
+    /* Ключевые руны не выпадают повторно и даются как отдельный слот:
+       гарантируем одну ключевую карточку в раскладе, а не «может повезёт» */
+    var keyPool = [];
+    if (takenKeys < 3) {
+      for (var ki = 0; ki < KEY_RUNES.length; ki++) {
+        var kr = KEY_RUNES[ki];
+        if ((this.player.runeCounts && this.player.runeCounts[kr.id]) ||
+            (this.player.keyRuneIds && this.player.keyRuneIds.indexOf(kr.id) !== -1)) continue;
+        keyPool.push(kr);
+      }
+    }
+    var picked = Utils.shuffle(available.slice()).slice(0, 3);
+    if (keyPool.length > 0) {
+      var keyPick = Utils.pick(keyPool);
+      /* Ключевая руна занимает один из трёх слотов, обычные — остальные два */
+      picked = [keyPick].concat(Utils.shuffle(available.slice()).filter(function (r) { return r !== keyPick; }).slice(0, 2));
+    }
+    if (picked.length < 3) {
+      /* Все обычные руны выбраны до максимума — добираем любые, чтобы был выбор */
+      var extraPool = RUNES.slice();
+      while (picked.length < 3 && extraPool.length > 0) {
+        var cand = extraPool.splice(Math.floor(Math.random() * extraPool.length), 1)[0];
+        if (picked.indexOf(cand) === -1) picked.push(cand);
+      }
+    }
+    this.runeChoices = Utils.shuffle(picked);
+
+    var list = document.getElementById('rune-list');
+    if (!list) { this.pendingRunes = 0; return; }
+    list.innerHTML = '';
+    var self = this;
+    var cards = [];
+    for (var c = 0; c < this.runeChoices.length; c++) {
+      (function (idx) {
+        var rune = self.runeChoices[idx];
+        var card = document.createElement('button');
+        card.className = 'rune-card' + (rune.key ? ' is-key' : '');
+        card.innerHTML =
+          '<span class="rune-icon">' + rune.icon + '</span>' +
+          '<span class="rune-body">' +
+            '<span class="rune-name">' + rune.name +
+              (rune.key ? ' <span class="rune-key-tag">КЛЮЧЕВАЯ</span>' : '') + '</span>' +
+            '<span class="rune-desc">' + rune.desc + '</span>' +
+          '</span>';
+        card.addEventListener('click', function (e) {
+          e.preventDefault(); e.stopPropagation();
+          self.applyRune(idx);
+        });
+        card.addEventListener('touchstart', function (e) {
+          e.preventDefault(); e.stopPropagation();
+          self.applyRune(idx);
+        }, { passive: false });
+        list.appendChild(card);
+        cards.push(card);
+      })(c);
+    }
+
+    this.setState('runes');
+    for (var ci = 0; ci < cards.length; ci++) {
+      (function (card) {
+        setTimeout(function () { card.classList.add('revealed'); }, 60);
+      })(cards[ci]);
+    }
+  },
+
+  applyRune: function (idx) {
+    var rune = this.runeChoices[idx];
+    if (!rune || !this.player) return;
+    var p = this.player;
+    rune.apply(p);
+    if (!p.runeCounts) p.runeCounts = {};
+    p.runeCounts[rune.id] = (p.runeCounts[rune.id] || 0) + 1;
+    if (rune.key) {
+      if (!p.keyRuneIds) p.keyRuneIds = [];
+      if (p.keyRuneIds.indexOf(rune.id) === -1) p.keyRuneIds.push(rune.id);
+      p.keyRunes = p.keyRuneIds.length;
+      this.keyRuneCount = p.keyRunes;
+    }
+
+    Audio2.cardFlip();
+    Audio2.levelUp();
+    Utils.vibrate(30);
+    if (!this.performanceMode) {
+      this.particles.push(new RingParticle(p.x, p.y, 90, 0.45, '#ffc857', 3));
+    }
+    this.spawnReactionLabel(p.x, p.y - p.radius - 10, rune.name.toUpperCase(), '#ffc857');
+
+    this.pendingRunes = Math.max(0, this.pendingRunes - 1);
+    if (this.pendingRunes > 0) {
+      this.showRunes();
+    } else {
+      this.refreshDashButton();
+      this.setState('playing');
+      if (!this.waveActive && this.enemies.length === 0) this.showUpgrades();
     }
   },
 
@@ -916,10 +1472,51 @@ var Game = {
       }
       available.push(up);
     }
-    if (available.length < 3) available = UPGRADES.slice(); 
+    /* Трейдофф в пул: гарантированно один на волну, чтобы цена выбора
+       присутствовала в каждом раскладе, а не через раз */
+    var tradeoff = null;
+    var tpool = [];
+    for (var ti = 0; ti < TRADEOFF_UPGRADES.length; ti++) {
+      var tu = TRADEOFF_UPGRADES[ti];
+      if (tu.maxLevel) {
+        var tcur = (this.player.upgradeCounts && this.player.upgradeCounts[tu.id]) || 0;
+        if (tcur >= tu.maxLevel) continue;
+      }
+      tpool.push(tu);
+    }
+    if (tpool.length > 0) {
+      tradeoff = Utils.pick(tpool);
+    }
+
+    /* Эволюции: доступны, если условие выполнено и ещё не взята */
+    var evolutions = [];
+    for (var ei = 0; ei < EVOLUTIONS.length; ei++) {
+      var ev = EVOLUTIONS[ei];
+      if (this.player.evolutions && this.player.evolutions[ev.id]) continue;
+      var ok = false;
+      try { ok = ev.need(this.player); } catch (e) { ok = false; }
+      if (ok) evolutions.push(ev);
+    }
+
+    /* Если уникальных апгрейдов меньше 3 — добираем уже взятыми,
+       но лимит maxLevel не нарушаем (иначе «Расщепление» падало сверх 2 уровней) */
+    if (available.length < 3) {
+      for (var f = 0; f < UPGRADES.length && available.length < 3; f++) {
+        if (available.indexOf(UPGRADES[f]) === -1) available.push(UPGRADES[f]);
+      }
+    }
 
     var pool = Utils.shuffle(available.slice());
     var choices = pool.slice(0, 3);
+
+    /* Одна карточка может стать эволюцией — приоритет над обычным апгрейдом */
+    if (evolutions.length > 0) {
+      choices[0] = Utils.pick(evolutions);
+    }
+    /* Одна карточка может стать трейдоффом */
+    if (tradeoff) {
+      choices[choices.length - 1] = tradeoff;
+    }
 
     var hasMulti = false, hasPierce = false;
     for (var j = 0; j < choices.length; j++) {
@@ -942,7 +1539,10 @@ var Game = {
 
     this.upgradeChoices = [];
     for (var n = 0; n < 3; n++) {
-      this.upgradeChoices.push({ def: choices[n], rarity: rollRarity() });
+      var cdef = choices[n] || UPGRADES[n % UPGRADES.length];
+      var isEvolution = false;
+      for (var q = 0; q < EVOLUTIONS.length; q++) if (EVOLUTIONS[q].id === cdef.id) isEvolution = true;
+      this.upgradeChoices.push({ def: cdef, rarity: isEvolution ? 'legendary' : rollRarity(), evolution: isEvolution });
     }
 
     var list = document.getElementById('upgrade-list');
@@ -955,20 +1555,41 @@ var Game = {
       (function (idx) {
         var choice = self.upgradeChoices[idx];
         var rarity = RARITIES[choice.rarity];
-        var actualValue = choice.def.base * rarity.mult;
-        var actualDesc = choice.def.desc(actualValue);
+        var actualValue = (choice.def.base || 0) * rarity.mult;
+        /* У эволюций desc — строка, у обычных апгрейдов — функция от значения */
+        var actualDesc = (typeof choice.def.desc === 'function')
+          ? choice.def.desc(actualValue)
+          : String(choice.def.desc || '');
+        var priceHtml = choice.def.offset
+          ? '<div class="card-price">Цена: ' + choice.def.offset + '</div>'
+          : '';
+
+        /* Текущий стек: игрок должен видеть, что апгрейд на максимуме */
+        var curLvl = (self.player.upgradeCounts && self.player.upgradeCounts[choice.def.id]) || 0;
+        var maxLvl = choice.def.maxLevel || 0;
+        var lvlHtml = '';
+        if (!choice.evolution && choice.def.maxLevel) {
+          var isMax = curLvl >= maxLvl;
+          lvlHtml = '<div class="card-level' + (isMax ? ' is-max' : '') + '">' +
+            (isMax ? 'МАКС ' + maxLvl + '/' + maxLvl : 'Ур. ' + (curLvl + 1) + ' / ' + maxLvl) +
+            '</div>';
+        } else if (!choice.evolution && curLvl > 0) {
+          lvlHtml = '<div class="card-level">Взято ×' + curLvl + '</div>';
+        }
 
         var container = document.createElement('div');
-        container.className = 'card-flip-container';
+        container.className = 'card-flip-container' + (choice.evolution ? ' is-evolution' : '');
         container.innerHTML =
           '<div class="card-flip-inner">' +
             '<div class="card-face card-back"></div>' +
             '<div class="card-face card-front rarity-' + choice.rarity + '">' +
-              '<span class="rarity-badge ' + choice.rarity + '">' + rarity.label + '</span>' +
+              '<span class="rarity-badge ' + choice.rarity + '">' + (choice.evolution ? 'ЭВОЛЮЦИЯ' : rarity.label) + '</span>' +
               '<div class="card-icon">' + choice.def.icon + '</div>' +
               '<div class="card-body">' +
                 '<div class="card-name">' + choice.def.name + '</div>' +
                 '<div class="card-desc">' + actualDesc + '</div>' +
+                lvlHtml +
+                priceHtml +
               '</div>' +
             '</div>' +
           '</div>';
@@ -1002,13 +1623,20 @@ var Game = {
     var choice = this.upgradeChoices[idx];
     if (!choice || !this.player) return;
     var rarity = RARITIES[choice.rarity];
-    var actualValue = choice.def.base * rarity.mult;
-    choice.def.apply(this.player, actualValue);
-
-    if (!this.player.upgradeCounts) this.player.upgradeCounts = {};
-    this.player.upgradeCounts[choice.def.id] = (this.player.upgradeCounts[choice.def.id] || 0) + 1;
-
     var p = this.player;
+
+    if (choice.evolution) {
+      /* Эволюция: фиксированный эффект, без множителя редкости */
+      choice.def.apply(p);
+      this.spawnReactionLabel(p.x, p.y - p.radius - 14, 'ЭВОЛЮЦИЯ: ' + choice.def.name.toUpperCase(), '#ffc857');
+    } else {
+      var actualValue = choice.def.base * rarity.mult;
+      choice.def.apply(p, actualValue);
+    }
+
+    if (!p.upgradeCounts) p.upgradeCounts = {};
+    p.upgradeCounts[choice.def.id] = (p.upgradeCounts[choice.def.id] || 0) + 1;
+
     var particleCount = this.performanceMode ? 8 : 20;
     for (var i = 0; i < particleCount; i++) {
       var a = Math.random() * 6.2832;
@@ -1043,7 +1671,7 @@ var Game = {
     if (!spell) return;
     if (p.spellDisabled && p.spellDisabled[index]) return;
     if (p.cd[index] > 0) return;
-    var cost = Math.round(spell.cost * (p.spellCostMod ? p.spellCostMod[index] : 1));
+    var cost = Math.round(spell.cost * (p.spellCostMod ? p.spellCostMod[index] : 1) * (p.spellCostMul || 1));
     if (p.mana < cost) { Utils.vibrate(15); return; }
     p.mana -= cost;
     var cdMul = p.spellCdMod ? p.spellCdMod[index] : 1;
@@ -1067,7 +1695,8 @@ var Game = {
 
   castNova: function (p) {
     Audio2.ice();
-    var radius = 175;
+    /* Радиус уважает aoeMul: ключевая руна «Единый фокус» платит за скорость */
+    var radius = 175 * (p.aoeMul || 1);
     var dmg = 34 * p.damageMul * (1 + (p.metaNovaDmg || 0));
     if (!this.performanceMode) {
       this.particles.push(new RingParticle(p.x, p.y, radius, 0.7, '#7fdcff', 5));
@@ -1108,11 +1737,10 @@ var Game = {
   castFireball: function (p) {
     Audio2.fireball();
     var dmg = 46 * p.damageMul;
-    var aimAngle = this.getAimAngle();
-    var target = this.findAutoAimTarget(p.x, p.y, 560, aimAngle, Math.PI * 0.5);
-    var fireAngle = aimAngle;
+    var cast = this.resolveCast(700);
+    var fireAngle = cast.angle;
+    var target = cast.target;
     if (target) {
-      fireAngle = Math.atan2(target.y - p.y, target.x - p.x);
       this.lockTarget = target;
       this.lockTimer = 0.55;
       Audio2.uiClick();
@@ -1134,8 +1762,9 @@ var Game = {
 
   castChain: function (p) {
     Audio2.lightning();
-    var maxJumps = p.chainMaxJumps || 4;
-    var range = 220 + (p.metaChainRange || 0);
+    /* Электромант: каждое убийство в цепи добавляет прыжок и дальность */
+    var maxJumps = (p.chainMaxJumps || 4) + (p.chainKillBonus || 0);
+    var range = 220 + (p.metaChainRange || 0) + (p.chainKillBonus || 0) * 40;
     var dmgBase = 26 * p.damageMul;
     var current = { x: p.x, y: p.y };
     var hit = [];
@@ -1158,11 +1787,25 @@ var Game = {
       var isCrit = Math.random() < p.critChance;
       if (isCrit) this.registerCrit(); else this.registerNonCrit();
       var dmg = isCrit ? dmgBase * p.critMul : dmgBase;
-      best.hurt(dmg);
+      var real = best.hurt(dmg);
+      /* Молния накладывает разряд: с холодом даёт «Хрупкость», с огнём — «Плазму».
+         Порядок важен: сначала разряд, потом замедление, иначе цепь сама себе реакцию. */
+      best.applyShock(dmgBase * 0.25, 2.2);
       best.applySlow(0.75, 0.8);
-      this.spawnDamageText(best.x, best.y - best.radius, dmg, isCrit, '#9ee8ff');
-      this.applyLifesteal(dmg);
-      if (best.dead) this.onEnemyDeath(best);
+      /* Эволюция «Гроза»: цепь оглушает — враг стоит 0.4с */
+      if (p.chainStun) {
+        best.stunTimer = Math.max(best.stunTimer || 0, 0.4);
+      }
+      this.spawnDamageText(best.x, best.y - best.radius, real, isCrit, '#9ee8ff');
+      this.applyLifesteal(real);
+      if (best.dead) {
+        /* Цепь электроманта: убийство удлиняет следующую цепь */
+        if (p.chainScaling) {
+          p.chainKillBonus = Math.min(8, (p.chainKillBonus || 0) + 1);
+          this.spawnReactionLabel(best.x, best.y - best.radius - 14, 'ЦЕПЬ +1', '#9ee8ff');
+        }
+        this.onEnemyDeath(best);
+      }
       current = { x: best.x, y: best.y };
     }
 
@@ -1186,21 +1829,20 @@ var Game = {
 
   castMeteor: function (p) {
     Audio2.fireball();
-    var aimAngle = this.getAimAngle();
-    var target = this.findAutoAimTarget(p.x, p.y, 600, aimAngle, Math.PI * 0.7);
+    var cast = this.resolveCast(700);
     var tx, ty;
-    if (target) {
-      tx = target.x;
-      ty = target.y;
-      this.lockTarget = target;
+    if (cast.target) {
+      tx = cast.target.x;
+      ty = cast.target.y;
+      this.lockTarget = cast.target;
       this.lockTimer = 1.0;
     } else {
-      tx = p.x + Math.cos(aimAngle) * 250;
-      ty = p.y + Math.sin(aimAngle) * 250;
+      tx = p.x + Math.cos(cast.angle) * 250;
+      ty = p.y + Math.sin(cast.angle) * 250;
     }
     var meteor = {
       x: tx, y: ty, delay: 1.0, maxDelay: 1.0,
-      radius: 200, damage: 120 * p.damageMul,
+      radius: 200 * (p.aoeMul || 1), damage: 120 * p.damageMul,
       impacted: false, dead: false
     };
     this.meteors.push(meteor);
@@ -1229,7 +1871,11 @@ var Game = {
 
   castTeleport: function (p) {
     Audio2.teleport();
-    var angle = this.getAimAngle();
+    /* Телепорт в сторону движения, иначе — в сторону взгляда/цели */
+    var mv = this.readMovement();
+    var angle = (Math.abs(mv.x) > 0.1 || Math.abs(mv.y) > 0.1)
+      ? Math.atan2(mv.y, mv.x)
+      : this.getAimAngle();
     var dist = 250;
 
     if (!this.performanceMode) {
@@ -1262,13 +1908,16 @@ var Game = {
   castFrostbolt: function (p) {
     Audio2.ice();
     var dmg = 30 * p.damageMul;
-    var angle = this.getAimAngle();
+    var cast = this.resolveCast(760);
+    var angle = cast.angle;
     if (this.projectiles.length >= this.maxProjectiles) return;
     var pr = new Projectile(p.x, p.y, angle, 700, dmg, {
-      radius: 8, color: '#a0e0ff', life: 1.2,
+      radius: 8, color: '#a0e0ff', life: 1.4,
       pierce: 3, slowFactor: 0.35, slowDuration: 2.5, knockback: 40
     });
     pr.isFrost = true;
+    pr.target = cast.target;
+    pr.homing = cast.target ? 3.5 : 0;
     this.projectiles.push(pr);
     this.screenFlash = 0.05;
     this.screenFlashColor = 'rgba(160,224,255,0.25)';
@@ -1276,10 +1925,11 @@ var Game = {
 
   castPoison: function (p) {
     Audio2.poison();
-    var angle = this.getAimAngle();
-    var tx = p.x + Math.cos(angle) * 200;
-    var ty = p.y + Math.sin(angle) * 200;
-    var radius = 150;
+    var cast = this.resolveCast(520);
+    var tx = p.x + Math.cos(cast.angle) * 200;
+    var ty = p.y + Math.sin(cast.angle) * 200;
+    if (cast.target) { tx = cast.target.x; ty = cast.target.y; }
+    var radius = 150 * (p.aoeMul || 1);
     var poisonDps = 10 * p.damageMul;
     var poisonDur = 5;
 
@@ -1340,7 +1990,8 @@ var Game = {
 
   castBeam: function (p) {
     Audio2.beam();
-    var angle = this.getAimAngle();
+    var cast = this.resolveCast(760);
+    var angle = cast.angle;
     var len = 500;
     var dmgBase = 80 * p.damageMul;
     var hitCount = 0;
@@ -1446,6 +2097,39 @@ var Game = {
     if (p.lifesteal > 0) p.heal(dmg * p.lifesteal);
   },
 
+  /* Единый расчёт множителя урона игрока по цели.
+     Здесь же живут уникальные механики классов и ключевые руны. */
+  damageMultiplier: function (p, en, baseDist) {
+    var mul = 1;
+    if (this.mageClass === 'cryomancer' && en.slowTimer > 0) mul *= 1.5;
+    if (p.slowVuln > 1 && en.slowTimer > 0) mul *= p.slowVuln;
+    if (p.closeRangeBonus > 0 && baseDist !== undefined) {
+      mul *= baseDist < 150 ? (1 + p.closeRangeBonus) : 0.8;
+    }
+    if (p.berserk) mul *= 1 + (1 - p.hp / p.maxHp);
+    /* Неподвижная печать: стоял 0.9с — бьёшь на +60% */
+    if (p.stillFocus && p.stillTimer >= 0.9) mul *= 1.6;
+    /* Босс в окне уязвимости — ещё раз множитель сверху (сам hurt уже ×2) */
+    if (en.isBoss && en.exposed > 0) mul *= 1;
+    return mul;
+  },
+
+  /* Криомант: замедлённый и почти мёртвый враг разбивается насмерть */
+  tryFreezeExecute: function (en) {
+    var p = this.player;
+    if (!p || !p.frozenExecute || !en || en.dead || en.isBoss) return false;
+    if (this.mageClass !== 'cryomancer') return false;
+    var overkill = en.freezeExecute(p.frozenExecute);
+    if (overkill === false) return false;
+    this.spawnReactionLabel(en.x, en.y - en.radius - 12, 'ЛЕДЯНАЯ КАЗНЬ', '#7fdcff');
+    if (!this.performanceMode) {
+      this.particles.push(new RingParticle(en.x, en.y, en.radius * 3.2, 0.4, '#b7ecff', 3));
+    }
+    Audio2.ice();
+    this.onEnemyDeath(en);
+    return true;
+  },
+
   updateBasicAttack: function (dt) {
     var p = this.player;
     this.boltCooldown -= dt;
@@ -1454,9 +2138,21 @@ var Game = {
     var interval = 0.26 * p.cooldownMul;
     this.boltCooldown = interval;
     Audio2.shoot();
+
+    /* Автоприцел: посох сам ведётся на ближайшую цель, целиться не нужно.
+       Если врагов рядом нет — стреляем по направлению взгляда. */
     var baseAngle = this.getAimAngle();
+    var target = this.autoAim ? this.nearestEnemy(p.x, p.y, 620) : null;
+    if (target) {
+      baseAngle = Math.atan2(target.y - p.y, target.x - p.x);
+      this.aimVec.x = Math.cos(baseAngle);
+      this.aimVec.y = Math.sin(baseAngle);
+    }
+
     var count = p.projectiles;
     var spread = count > 1 ? 0.13 : 0;
+    /* Ключевая руна «Единый фокус»: снаряды не разлетаются — бьют в одну точку */
+    if (p.focusCast) spread = 0;
     var perShotMul = count > 1 ? Math.pow(0.92, count - 1) : 1;
     for (var i = 0; i < count; i++) {
       if (this.projectiles.length >= this.maxProjectiles) break;
@@ -1469,6 +2165,52 @@ var Game = {
       }));
     }
     p.castFlash = 0.08;
+  },
+
+  /* ---------- ЗОНЫ ОПАСНОСТИ АРЕНЫ ---------- */
+  spawnHazardFor: function (boss, anchor, opts) {
+    if (!boss) return null;
+    var x, y;
+    if (opts && opts.x !== undefined) {
+      x = opts.x; y = opts.y;
+    } else if (anchor === 'player' && this.player) {
+      x = this.player.x; y = this.player.y;
+    } else {
+      x = boss.x; y = boss.y;
+    }
+    var cfg = {};
+    for (var k in opts) if (k !== 'x' && k !== 'y') cfg[k] = opts[k];
+    return this.spawnHazard(x, y, cfg);
+  },
+
+  spawnHazard: function (x, y, opts) {
+    if (this.hazards.length >= this.maxHazards) {
+      /* Старейшую зону убираем: арена не должна превратиться в кашу */
+      this.hazards.shift();
+    }
+    var hz = new HazardZone(x, y, opts);
+    this.hazards.push(hz);
+    if (!this.performanceMode) {
+      this.particles.push(new RingParticle(x, y, hz.radius, 0.5, hz.color, 3));
+    }
+    return hz;
+  },
+
+  updateHazards: function (dt) {
+    var p = this.player;
+    for (var i = this.hazards.length - 1; i >= 0; i--) {
+      var hz = this.hazards[i];
+      var dealt = hz.update(dt, p);
+      if (dealt > 0 && p) {
+        this.spawnDamageText(p.x, p.y - p.radius - 6, dealt, false, hz.color);
+        this.playerStatuses.burn = Math.max(this.playerStatuses.burn, 0.6);
+        if (p.lastHurt) p.lastHurt.src = this.srcFromHazard(hz);
+        Audio2.playerHurt();
+        this.onPlayerDamaged(this.srcFromHazard(hz));
+        if (p.dead) { this.gameOver(); return; }
+      }
+      if (hz.dead) this.hazards.splice(i, 1);
+    }
   },
 
   update: function (dt) {
@@ -1516,6 +2258,8 @@ var Game = {
     }
 
     this.updateMeteors(dt);
+    this.updateHazards(dt);
+    if (this.player && this.player.dead) return;
 
     for (var i = this.enemies.length - 1; i >= 0; i--) {
       var e = this.enemies[i];
@@ -1524,6 +2268,8 @@ var Game = {
         if (e === this.bossActive) {
           this.bossActive = null;
           this.bossesKilled++;
+          /* Зоны босса гаснут вместе с ним: добивать игрока после победы нечестно */
+          this.hazards.length = 0;
           Audio2.bossDie();
           this.shake(20);
           this.screenFlash = 0.5;
@@ -1532,6 +2278,7 @@ var Game = {
           for (var di = 0; di < drops.length; di++) this.pickups.push(drops[di]);
           this.checkAchievements();
           Music.play('combat');
+          this.showRelicChoice();
         }
         continue;
       }
@@ -1540,13 +2287,25 @@ var Game = {
       var d = Utils.dist(e.x, e.y, p.x, p.y);
       if (d < e.radius + p.radius) {
         if (e._touchCd <= 0) {
-          var dealt = p.hurt(e.damage);
+          var dealt = p.hurt(e.damage, this.srcFromEnemy(e));
           e._touchCd = 0.7;
           if (dealt > 0) {
             Audio2.playerHurt(); Utils.vibrate(60);
             this.shake(8);
             this.spawnDamageText(p.x, p.y - p.radius - 6, dealt, false, '#ff5b6e');
-            this.onPlayerDamaged();
+            this.bloodMoonEnemyLeech(e, dealt);
+            this.onPlayerDamaged(this.srcFromEnemy(e));
+          }
+          /* Тернии: враг получает урон от касания. Venom-аффикс травит игрока. */
+          if (p.relicThorn > 0) {
+            var thornDmg = e.hurt(p.relicThorn);
+            this.spawnDamageText(e.x, e.y - e.radius, thornDmg, false, '#9dff8a');
+            if (e.dead) this.onEnemyDeath(e);
+          }
+          if (e.affix === 'venom' && Math.random() < 0.5) {
+            this._playerPoison = 2.5;
+            this._playerPoisonDps = e.damage * 0.15;
+            this.playerStatuses.poison = 2.5;
           }
           var ang = Math.atan2(e.y - p.y, e.x - p.x);
           e.knockback(ang, 120);
@@ -1590,15 +2349,30 @@ var Game = {
         if (dd < pr.radius + en.radius) {
           var isCrit = Math.random() < p.critChance;
           if (isCrit) this.registerCrit(); else this.registerNonCrit();
-          var dmgMult = 1;
-          if (this.mageClass === 'cryomancer' && en.slowTimer > 0) dmgMult = 1.5;
-          var dmg = isCrit ? pr.damage * p.critMul * dmgMult : pr.damage * dmgMult;
-          en.hurt(dmg);
+          var dmgMult = this.damageMultiplier(p, en, Utils.dist(p.x, p.y, en.x, en.y));
+          var rawDmg = isCrit ? pr.damage * p.critMul * dmgMult : pr.damage * dmgMult;
+          var dmg = en.hurt(rawDmg);
           pr.hitSet.push(en);
           var pa = Math.atan2(pr.vy, pr.vx);
           en.knockback(pa, pr.knockback || 55);
           if (pr.burn > 0) en.applyBurn(pr.burn, 2.5);
+          if (pr.shock > 0) en.applyShock(pr.shock, 2);
           if (pr.slowDuration > 0) en.applySlow(pr.slowFactor, pr.slowDuration);
+          /* Реликвия «Хватка»: шанс продублировать статус */
+          if (p.relicGrasp > 0 && Math.random() < p.relicGrasp) {
+            if (pr.burn > 0) en.applyBurn(pr.burn, 2.5);
+            if (pr.slowDuration > 0) en.applySlow(pr.slowFactor, pr.slowDuration);
+            if (pr.shock > 0) en.applyShock(pr.shock, 2);
+          }
+          /* Реликвия «Эхо»: осколок в ближайшего соседа */
+          if (p.relicEcho && Math.random() < 0.35) {
+            var echo = this.nearestEnemy(en.x, en.y, 220);
+            if (echo && echo !== en) {
+              var echoDmg = echo.hurt(pr.damage * 0.4);
+              this.spawnDamageText(echo.x, echo.y - echo.radius, echoDmg, false, '#b56bff');
+              if (echo.dead) this.onEnemyDeath(echo);
+            }
+          }
           this.spawnDamageText(en.x, en.y - en.radius, dmg, isCrit, pr.color);
           this.applyLifesteal(dmg);
           Audio2.enemyHit();
@@ -1613,7 +2387,11 @@ var Game = {
                 0.35, pr.color, 2 + Math.random() * 2));
             }
           }
-          if (en.dead) this.onEnemyDeath(en);
+          if (en.dead) {
+            this.onEnemyDeath(en);
+          } else if (p.frozenExecute && en.slowTimer > 0) {
+            this.tryFreezeExecute(en);
+          }
           if (pr.pierce > 0) { pr.pierce--; pr.damage *= 0.85; }
           else { pr.dead = true; break; }
         }
@@ -1626,19 +2404,58 @@ var Game = {
       if (epr.dead) { this.enemyProjectiles.splice(ep, 1); continue; }
       var dp = Utils.dist(epr.x, epr.y, p.x, p.y);
       if (dp < epr.radius + p.radius) {
-        var dmgTaken = p.hurt(epr.damage);
+        /* Реликвия «Отражение»: под щитом снаряд отлетает обратно */
+        if (p.relicMirror && p.invulnTimer > 0) {
+          epr.vx = -epr.vx * 1.4;
+          epr.vy = -epr.vy * 1.4;
+          epr.damage *= 2;
+          epr.color = '#88ddff';
+          this.spawnDamageText(p.x, p.y - p.radius - 6, 0, false, '#88ddff');
+          Audio2.shield();
+          continue;
+        }
+        var dmgTaken = p.hurt(epr.damage, { name: 'Снаряд врага', icon: '✦', kind: 'enemy' });
         if (dmgTaken > 0) {
           Audio2.playerHurt();
           Utils.vibrate(40);
           this.shake(5);
           this.spawnDamageText(p.x, p.y - p.radius - 6, dmgTaken, false, '#ff3355');
-          this.onPlayerDamaged();
+          this.onPlayerDamaged({ name: 'Снаряд врага', icon: '✦', kind: 'enemy' });
           if (!this.performanceMode) this.particles.push(new RingParticle(epr.x, epr.y, 28, 0.25, '#ff3355', 2));
           if (p.dead) { this.gameOver(); return; }
         }
         epr.dead = true;
       }
     }
+
+    /* Яд от venom-аффикса — тикает на игроке и может добить */
+    if (this._playerPoison > 0) {
+      this._playerPoison -= dt;
+      this.playerStatuses.poison = Math.max(0, this._playerPoison);
+      var pdmg = this._playerPoisonDps * dt;
+      if (pdmg > 0) {
+        p.hp -= pdmg;
+        if (p.hp <= 0) {
+          p.hp = 0; p.dead = true;
+          this.deathCause = 'Яд элитного врага';
+          this.deathCauseIcon = '☠';
+          this.deathCauseKind = 'poison';
+          this.gameOver();
+          return;
+        }
+      }
+      if (this._playerPoison <= 0) {
+        this._playerPoison = 0;
+        this._playerPoisonDps = 0;
+        this.playerStatuses.poison = 0;
+      }
+    }
+    /* Статусы игрока затухают сами: HUD не должен врать */
+    var st = this.playerStatuses;
+    if (st.burn > 0) st.burn -= dt;
+    if (st.shock > 0) st.shock -= dt;
+    if (this.bossActive && this.bossActive.exposed > 0) st.exposed = this.bossActive.exposed;
+    else st.exposed = 0;
 
     for (var m = this.pickups.length - 1; m >= 0; m--) {
       var pk = this.pickups[m];
@@ -1656,6 +2473,7 @@ var Game = {
             }
             this.screenFlash = 0.06;
             this.screenFlashColor = 'rgba(255,200,80,0.25)';
+            this.pendingRunes += lv;
           }
         }
       }
@@ -1701,18 +2519,21 @@ var Game = {
     var drops = [];
     var lvl = boss.bossLevel;
     var mul = this.bloodMoonActive ? 2 : 1;
-    drops.push(new Pickup(boss.x, boss.y, 'hp', 40 + lvl * 10));
-    drops.push(new Pickup(boss.x + 20, boss.y, 'mana', 40 + lvl * 10));
+    /* Добыча выросла вместе со сложностью: босс — главный источник ресурсов */
+    drops.push(new Pickup(boss.x, boss.y, 'hp', 55 + lvl * 14));
+    drops.push(new Pickup(boss.x + 20, boss.y, 'mana', 55 + lvl * 14));
     if (boss.bossType === 'titan') {
-      drops.push(new Pickup(boss.x - 20, boss.y, 'hp', 40));
-      drops.push(new Pickup(boss.x + 40, boss.y, 'hp', 40));
+      drops.push(new Pickup(boss.x - 20, boss.y, 'hp', 55));
+      drops.push(new Pickup(boss.x + 40, boss.y, 'hp', 55));
+      drops.push(new Pickup(boss.x - 40, boss.y, 'xp', 45));
     } else if (boss.bossType === 'summoner') {
-      for (var j = 0; j < 5; j++) drops.push(new Pickup(boss.x + j * 12 - 24, boss.y + 10, 'xp', 25));
+      for (var j = 0; j < 7; j++) drops.push(new Pickup(boss.x + j * 12 - 36, boss.y + 10, 'xp', 30));
     } else if (boss.bossType === 'mage') {
-      drops.push(new Pickup(boss.x - 20, boss.y, 'mana', 50));
-      drops.push(new Pickup(boss.x + 30, boss.y, 'mana', 50));
+      drops.push(new Pickup(boss.x - 20, boss.y, 'mana', 65));
+      drops.push(new Pickup(boss.x + 30, boss.y, 'mana', 65));
+      for (var m = 0; m < 4; m++) drops.push(new Pickup(boss.x + m * 14 - 21, boss.y + 12, 'xp', 28));
     } else {
-      for (var d = 0; d < 3; d++) drops.push(new Pickup(boss.x + d * 14 - 14, boss.y + 10, 'xp', 30));
+      for (var d = 0; d < 5; d++) drops.push(new Pickup(boss.x + d * 14 - 28, boss.y + 10, 'xp', 35));
     }
     if (mul > 1) {
       var extra = [];
@@ -1725,10 +2546,48 @@ var Game = {
     return drops;
   },
 
+  /* Кровавая луна — событие, а не просто множитель очков:
+     враги делятся при смерти (раскол), а часть врагов вампирит HP себе. */
+  bloodMoonOnDeath: function (e) {
+    if (!this.bloodMoonActive || !e || e.isBoss) return;
+    if (e._splitDone) return;
+    e._splitDone = true;
+    /* Раскол: из трупа вылезает пара мелких с тем же типом */
+    var room = this.getMaxEnemiesForCurrentWave() + 12 - this.enemies.length;
+    if (room <= 0) return;
+    var n = e.isElite ? 2 : (Math.random() < 0.55 ? 1 : 0);
+    if (n <= 0) return;
+    var hp = Math.max(12, Math.round(e.maxHp * 0.3));
+    for (var i = 0; i < n && i < room; i++) {
+      var a = Math.random() * 6.2832;
+      var child = new Enemy(e.x + Math.cos(a) * 22, e.y + Math.sin(a) * 22, e.type, Math.max(1, this.wave - 1), false);
+      child.maxHp = hp;
+      child.hp = hp;
+      child.damage *= 0.7;
+      child.xp = Math.max(1, Math.round(e.xp * 0.4));
+      child.bloodSpawn = true;
+      /* Деление одноразовое: иначе «делящиеся» враги дают лавину */
+      child._splitDone = true;
+      this.enemies.push(child);
+    }
+    if (!this.performanceMode) {
+      this.particles.push(new RingParticle(e.x, e.y, e.radius * 2.6, 0.35, '#ff3355', 2));
+    }
+  },
+
+  /* Вампиризм врагов под луной: бьют игрока — лечатся */
+  bloodMoonEnemyLeech: function (e, dealt) {
+    if (!this.bloodMoonActive || !e || e.dead || e.isBoss) return;
+    if (dealt <= 0) return;
+    if (!e._leechCap) e._leechCap = e.maxHp;
+    e.hp = Math.min(e.maxHp, e.hp + dealt * 0.45);
+  },
+
   onEnemyDeath: function (e) {
     Audio2.enemyDie();
     this.kills++;
     this.runKills++;
+    this.waveKills = (this.waveKills || 0) + 1;
     var baseScore = Math.round(e.xp * 10 * (1 + this.wave * 0.06));
     if (e.isElite) baseScore = Math.round(baseScore * 1.8);
     this.score += baseScore * this.bloodMoonScoreMul;
@@ -1753,6 +2612,50 @@ var Game = {
       this.particles.push(new RingParticle(e.x, e.y, e.radius * 3, 0.4, e.isElite ? '#ffc857' : e.base.color, e.isElite ? 4 : 3));
     }
     this.shake(Math.min(7, e.radius * 0.3));
+
+    /* Кровавая луна: труп раскалывается на мелких врагов */
+    this.bloodMoonOnDeath(e);
+
+    var p = this.player;
+    /* Реликвия «Светоч» + руна «Голодный резонанс»: мана за убийство */
+    if (p) {
+      var manaGain = (p.relicLumen ? 0.3 : 0) + (p.killMana || 0);
+      if (manaGain > 0) p.mana = Math.min(p.maxMana, p.mana + manaGain);
+    }
+    /* Пиромант: огонь распространяется — гибель горящего поджигает соседей */
+    if (p && p.classBurnSpread && e.burnTimer > 0 && e !== this.bossActive && !e.isBoss) {
+      var spreadR = p.classBurnSpread;
+      for (var si = 0; si < this.enemies.length; si++) {
+        var se = this.enemies[si];
+        if (se === e || se.dead) continue;
+        if (Utils.dist(e.x, e.y, se.x, se.y) < spreadR + se.radius) {
+          se.applyBurn(e.burnDps * 0.8, 2.2);
+        }
+      }
+      if (!this.performanceMode) {
+        this.particles.push(new RingParticle(e.x, e.y, spreadR, 0.3, '#ff9a3c', 2));
+      }
+    }
+    /* Эволюция «Инферно»: горящий враг взрывается при смерти */
+    if (p && (p.deathExplodeBurn || p.relicEmber)) {
+      var burstRadius = p.relicEmber ? 90 : 70;
+      var wasBurning = e.burnTimer > 0;
+      if (p.relicEmber || wasBurning) {
+        for (var bi = 0; bi < this.enemies.length; bi++) {
+          var be = this.enemies[bi];
+          if (be === e || be.dead) continue;
+          if (Utils.dist(e.x, e.y, be.x, be.y) < burstRadius + be.radius) {
+            var bdmg = be.hurt(e.damage * 0.6 + 8);
+            be.applyBurn(e.base.hp * 0.1, 2);
+            this.spawnDamageText(be.x, be.y - be.radius, bdmg, false, '#ff9a3c');
+            if (be.dead) this.onEnemyDeath(be);
+          }
+        }
+        if (!this.performanceMode) {
+          this.particles.push(new RingParticle(e.x, e.y, burstRadius, 0.35, '#ff7a3c', 3));
+        }
+      }
+    }
 
     if (e.isBoss) return;
 
@@ -1794,9 +2697,26 @@ var Game = {
     this.shakeAmt = Math.max(this.shakeAmt, Math.min(a, maxShake));
   },
 
+  refreshDashButton: function () {
+    var btn = this.dashBtn || document.getElementById('btn-dash');
+    if (!btn || !this.player) return;
+    var p = this.player;
+    var mask = btn.querySelector('.dash-mask');
+    var cnt = btn.querySelector('.dash-count');
+    if (mask) {
+      /* Маска = затемнение, пока заряд не восстановился */
+      var frac = p.dashCharges > 0 ? 0 : Utils.clamp(1 - p.dashRecharge / 1.2, 0, 1);
+      mask.style.opacity = String(frac * 0.72);
+    }
+    if (cnt) cnt.textContent = p.dashCharges;
+    if (p.dashCharges > 0) btn.classList.remove('locked');
+    else btn.classList.add('locked');
+  },
+
   updateSpellButtons: function () {
     var p = this.player;
     if (!p) return;
+    this.refreshDashButton();
     for (var i = 0; i < this.spellBtns.length; i++) {
       var btn = this.spellBtns[i];
       if (!btn) continue;
@@ -1816,13 +2736,29 @@ var Game = {
       var mask = btn.querySelector('.cd-mask');
       if (mask) mask.style.transform = 'scaleY(' + frac + ')';
 
-      var cost = Math.round(spell.cost * (p.spellCostMod ? p.spellCostMod[i] : 1));
-      var locked = p.mana < cost || (p.spellDisabled && p.spellDisabled[i]);
-      if (locked) btn.classList.add('locked');
-      else btn.classList.remove('locked');
-
+      var cost = Math.round(spell.cost * (p.spellCostMod ? p.spellCostMod[i] : 1) * (p.spellCostMul || 1));
       var costEl = btn.querySelector('.cost');
       if (costEl) costEl.textContent = cost;
+
+      /* Три разные причины недоступности — три разных вида кнопки.
+         Иначе игрок не понимает, ждать кд, копить ману или каст запрещён. */
+      var disabled = !!(p.spellDisabled && p.spellDisabled[i]);
+      var noMana = !disabled && p.mana < cost;
+      var onCd = !disabled && !noMana && p.cd[i] > 0;
+
+      btn.classList.toggle('locked', disabled);
+      btn.classList.toggle('no-mana', noMana);
+      btn.classList.toggle('on-cd', onCd);
+      btn.classList.toggle('ready', !disabled && !noMana && !onCd);
+
+      var reasonEl = btn.querySelector('.lock-reason');
+      if (reasonEl) {
+        if (disabled) reasonEl.textContent = '✕ нет';
+        else if (noMana) reasonEl.textContent = '−' + Math.ceil(cost - p.mana) + ' ✦';
+        else if (onCd) reasonEl.textContent = p.cd[i].toFixed(1) + 'с';
+        else reasonEl.textContent = '';
+        reasonEl.style.display = (disabled || noMana || onCd) ? 'block' : 'none';
+      }
     }
   },
 
@@ -1941,6 +2877,13 @@ var Game = {
       ctx.arc(pc.x, pc.y, pc.radius, 0, 6.2832);
       ctx.stroke();
       ctx.restore();
+    }
+
+    for (var hzi = 0; hzi < this.hazards.length; hzi++) {
+      var hz = this.hazards[hzi];
+      if (hz.x + hz.radius < viewL || hz.x - hz.radius > viewR) continue;
+      if (hz.y + hz.radius < viewT || hz.y - hz.radius > viewB) continue;
+      hz.draw(ctx);
     }
 
     for (var i = 0; i < this.pickups.length; i++) {
@@ -2199,17 +3142,18 @@ var Game = {
       var pop = progress < 0.2 ? (progress / 0.2) : 1;
       var fade = Utils.clamp(t.life / (t.maxLife * 0.5), 0, 1);
       var scale = (t.crit ? 1.5 : 1) * (0.4 + pop * 0.6);
+      if (t.label) scale = 0.75 + pop * 0.25;
       ctx.globalAlpha = fade;
       ctx.save();
       ctx.translate(t.x, t.y);
       ctx.rotate(t.rot);
       ctx.scale(scale, scale);
-      var size = t.crit ? 20 : 16;
+      var size = t.label ? 11 : (t.crit ? 20 : 16);
       ctx.font = (t.crit ? '900 ' : 'bold ') + size + 'px -apple-system, sans-serif';
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(0,0,0,0.75)';
       ctx.strokeText(t.text, 0, 0);
-      ctx.fillStyle = t.crit ? '#ffc857' : t.color;
+      ctx.fillStyle = t.label ? t.color : (t.crit ? '#ffc857' : t.color);
       ctx.fillText(t.text, 0, 0);
       ctx.restore();
     }
@@ -2256,13 +3200,19 @@ var Game = {
     this.roundRect(ctx, bx, by, bw, bh, 11); ctx.fill();
     var frac = Utils.clamp(boss.hp / boss.maxHp, 0, 1);
     var grad = ctx.createLinearGradient(bx, 0, bx + bw, 0);
-    grad.addColorStop(0, boss.bossColor);
-    grad.addColorStop(0.5, boss.bossColor);
-    grad.addColorStop(1, boss.bossColorDark);
+    if (boss.phase >= 3) {
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.45, boss.bossColor);
+      grad.addColorStop(1, boss.bossColorDark);
+    } else {
+      grad.addColorStop(0, boss.bossColor);
+      grad.addColorStop(0.5, boss.bossColor);
+      grad.addColorStop(1, boss.bossColorDark);
+    }
     ctx.fillStyle = grad;
     if (frac > 0) { this.roundRect(ctx, bx, by, bw * frac, bh, 11); ctx.fill(); }
-    ctx.strokeStyle = 'rgba(255,200,87,0.6)';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = boss.phase >= 3 ? 'rgba(255,255,255,0.85)' : 'rgba(255,200,87,0.6)';
+    ctx.lineWidth = boss.phase >= 3 ? 2 : 1.5;
     this.roundRect(ctx, bx, by, bw, bh, 11); ctx.stroke();
     ctx.fillStyle = '#fff';
     ctx.font = 'bold 12px -apple-system, sans-serif';
@@ -2270,11 +3220,107 @@ var Game = {
     ctx.fillText(boss.bossName + ' · Фаза ' + boss.phase, this.W / 2, by + bh / 2 + 0.5);
     ctx.strokeStyle = 'rgba(255,255,255,0.35)';
     ctx.lineWidth = 1;
-    var marks = [0.5, 0.25];
+    /* Пороги фаз: 0.62 и 0.32 — совпадают с Boss.prototype.update */
+    var marks = [0.62, 0.32];
     for (var i = 0; i < marks.length; i++) {
       var mx = bx + bw * marks[i];
       ctx.beginPath(); ctx.moveTo(mx, by); ctx.lineTo(mx, by + bh); ctx.stroke();
     }
+    /* Метка приближения к следующей фазе */
+    var nextMark = frac > 0.62 ? 0.62 : (frac > 0.32 ? 0.32 : -1);
+    if (nextMark > 0) {
+      ctx.globalAlpha = 0.5 + Math.sin(performance.now() * 0.006) * 0.3;
+      ctx.fillStyle = '#ffd166';
+      ctx.fillRect(bx + bw * nextMark - 1, by - 2, 2, bh + 4);
+      ctx.globalAlpha = 1;
+    }
+  },
+
+  /* Индикатор статусов под полосой HP: игрок видит, что его тикает */
+  drawStatusIcons: function (ctx, x, y) {
+    var p = this.player;
+    if (!p) return;
+    var active = [];
+    if (this.playerStatuses.poison > 0) {
+      active.push({ icon: '☠', color: '#8aff4d', t: this.playerStatuses.poison, label: 'ЯД' });
+    }
+    if (this.playerStatuses.burn > 0) {
+      active.push({ icon: '🔥', color: '#ff9a3c', t: this.playerStatuses.burn, label: 'ОЖОГ' });
+    }
+    if (this.playerStatuses.exposed > 0) {
+      active.push({ icon: '🎯', color: '#ffd166', t: this.playerStatuses.exposed, label: '×2' });
+    }
+    if (p.invulnTimer > 0) {
+      active.push({ icon: '🛡', color: '#88ddff', t: p.invulnTimer, label: 'ЩИТ' });
+    }
+    if (p.stillFocus && p.stillTimer >= 0.9) {
+      active.push({ icon: '🗿', color: '#c8b6ff', t: 1, label: 'ФОКУС' });
+    }
+    if (p.berserk && p.hp / p.maxHp < 0.5) {
+      active.push({ icon: '🔺', color: '#ff5b6e', t: 1, label: 'ЯРОСТЬ' });
+    }
+    if (active.length === 0) return;
+
+    var size = 22, gap = 5;
+    var cx = x;
+    /* Иконки идут строкой под HP; при переполнении — не рисуем дальше 5 штук */
+    var count = Math.min(active.length, 5);
+    for (var i = 0; i < count; i++) {
+      var a = active[i];
+      var bx = cx + i * (size + gap);
+      ctx.fillStyle = 'rgba(10,7,20,0.85)';
+      this.roundRect(ctx, bx, y, size, size, 4); ctx.fill();
+      ctx.strokeStyle = a.color;
+      ctx.lineWidth = 1.5;
+      this.roundRect(ctx, bx, y, size, size, 4); ctx.stroke();
+      ctx.fillStyle = a.color;
+      ctx.font = 'bold 11px -apple-system, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(a.icon, bx + size / 2, y + size / 2 + 0.5);
+      /* Счётчик секунд: слева-снизу, чтобы яд читался как таймер */
+      if (a.t > 0.05 && a.t <= 60) {
+        ctx.fillStyle = 'rgba(0,0,0,0.7)';
+        ctx.fillRect(bx + size - 12, y + size - 9, 12, 9);
+        ctx.fillStyle = a.color;
+        ctx.font = 'bold 8px -apple-system, sans-serif';
+        ctx.fillText(a.t >= 10 ? String(Math.ceil(a.t)) : a.t.toFixed(1), bx + size - 6, y + size - 4.5);
+      }
+    }
+  },
+
+  drawWaveProgress: function (ctx) {
+    if (!this.waveActive || this.bossActive) return;
+    var alive = this.enemies.length + this.spawnQueue.length;
+    /* Знаменатель считаем от фактических убийств: деление врагов под луной
+       и призывы боссов иначе ломают прогресс и полоса врёт. */
+    var total = this.waveKills + alive;
+    if (total <= 0) return;
+    var killed = this.waveKills;
+    var frac = Utils.clamp(alive / Math.max(1, total), 0, 1);
+    /* Заполнение = убито/всего, то есть 1 - осталось */
+    frac = 1 - frac;
+
+    var bw = Math.min(this.W * 0.62, 380);
+    var bx = (this.W - bw) / 2;
+    var by = this.H - 34;
+    var bh = 12;
+
+    ctx.fillStyle = 'rgba(10,7,20,0.8)';
+    this.roundRect(ctx, bx, by, bw, bh, 6); ctx.fill();
+
+    var grad = ctx.createLinearGradient(bx, 0, bx + bw, 0);
+    grad.addColorStop(0, '#b56bff');
+    grad.addColorStop(1, '#ff5b6e');
+    ctx.fillStyle = grad;
+    if (frac > 0.002) { this.roundRect(ctx, bx, by, bw * frac, bh, 6); ctx.fill(); }
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 1;
+    this.roundRect(ctx, bx, by, bw, bh, 6); ctx.stroke();
+
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 9px -apple-system, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('ВОЛНА ' + this.wave + ' · ' + killed + ' / ' + total, this.W / 2, by + bh / 2 + 0.5);
   },
 
   drawHUD: function (ctx) {
@@ -2314,6 +3360,9 @@ var Game = {
     ctx.fillStyle = '#fff';
     ctx.font = 'bold 9px -apple-system, sans-serif';
     ctx.fillText('✦ ' + Math.ceil(p.mana) + ' / ' + Math.round(p.maxMana), hpX + 8, mpY + (barH - 2) / 2 + 0.5);
+
+    /* Статусы игрока под маной: яд, ожог, щит, окно уязвимости */
+    this.drawStatusIcons(ctx, hpX, mpY + barH + 6);
 
     var xpFrac = Utils.clamp(p.xp / p.xpNext, 0, 1);
     ctx.fillStyle = 'rgba(255,255,255,0.08)';
@@ -2364,13 +3413,11 @@ var Game = {
       ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
       ctx.font = 'bold 13px -apple-system, sans-serif';
       ctx.fillStyle = '#ff6666';
-      ctx.fillText('🌑 КРОВАВАЯ ЛУНА · очки x4', this.W / 2, this.H - 30);
+      ctx.fillText('🌑 КРОВАВАЯ ЛУНА · очки x4 · враги делятся', this.W / 2, this.H - 48);
+      this.drawWaveProgress(ctx);
     } else if (this.waveActive && !this.bossActive) {
-      var remaining = this.enemies.length + this.spawnQueue.length;
-      ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-      ctx.font = 'bold 12px -apple-system, sans-serif';
-      ctx.fillStyle = 'rgba(255,255,255,0.55)';
-      ctx.fillText('врагов: ' + remaining, this.W / 2, this.H - 12);
+      /* Полоса прогресса волны вместо бесполезного «врагов: N» */
+      this.drawWaveProgress(ctx);
     }
 
     if (p.hurtFlash > 0 && this._hurtFlashCanvas) {

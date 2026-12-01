@@ -19,11 +19,14 @@ function rollRarity() {
 
 var MAGE_CLASSES = [
   { id: 'pyromancer', icon: '🔥', name: 'Пиромант',
-    desc: '+15% урона, поджог базовой атаки +4/сек. Специализация на огне.', color: '#ff7a3c' },
+    desc: '+15% урона, поджог базовой атаки +4/сек. Горящий враг при смерти поджигает соседей.',
+    color: '#ff7a3c' },
   { id: 'cryomancer', icon: '❄', name: 'Криомант',
-    desc: 'Нова +50% урона. Замедленные враги получают +50% урона от всех источников.', color: '#7fdcff' },
+    desc: 'Нова +50% урона, замедленные получают +50%. Замедлённый враг ниже 22% HP разбивается насмерть.',
+    color: '#7fdcff' },
   { id: 'electromancer', icon: '⚡', name: 'Электромант',
-    desc: '+20% крита, цепь бьёт по 6 врагам. Мана реген -20%.', color: '#9ee8ff' }
+    desc: '+20% крита, цепь по 6 врагам. Каждое убийство в цепи: +1 прыжок и +40px дальности. Мана -20%.',
+    color: '#9ee8ff' }
 ];
 
 var SPELL_DEFS = [
@@ -140,6 +143,206 @@ var UPGRADES = [
     } }
 ];
 
+/* ============================================================
+   АПГРЕЙДЫ С ЦЕНОЙ — сильный бафф за реальный минус
+   offset — то, что карточка отнимает. Показывается в описании.
+   ============================================================ */
+var TRADEOFF_UPGRADES = [
+  { id: 'glass',   icon: '🔮', name: 'Стеклянная пушка', base: 0.45, maxLevel: 2,
+    desc: function (v) { return '+' + Math.round(v * 100) + '% урона · −25% HP'; },
+    offset: '−25% HP',
+    apply: function (p, v) {
+      p.damageMul += v;
+      p.maxHp = Math.max(30, Math.round(p.maxHp * 0.75));
+      p.hp = Math.min(p.hp, p.maxHp);
+    } },
+
+  { id: 'overload', icon: '⚡', name: 'Перегрузка',      base: 0.25, maxLevel: 2,
+    desc: function (v) { return '-' + Math.round(v * 100) + '% кд · +40% расход'; },
+    offset: '+40% маны',
+    apply: function (p, v) {
+      p.cooldownMul *= Math.max(0.4, 1 - v);
+      p.spellCostMul = (p.spellCostMul || 1) * 1.4;
+    } },
+
+  { id: 'berserk', icon: '🔥', name: 'Берсерк',          base: 1.0, maxLevel: 1,
+    desc: function () { return '+1% урона за 1% потерянного HP'; },
+    offset: 'нужен низкий HP',
+    apply: function (p) { p.berserk = true; } },
+
+  { id: 'sacrifice', icon: '◇', name: 'Жертва',          base: 1, maxLevel: 2,
+    desc: function () { return '+1 снаряд · −25% маны'; },
+    offset: '−25% маны',
+    apply: function (p) {
+      p.projectiles += 1;
+      p.maxMana = Math.max(30, Math.round(p.maxMana * 0.75));
+      p.mana = Math.min(p.mana, p.maxMana);
+    } },
+
+  { id: 'countdown', icon: '⏳', name: 'Обратный отсчёт', base: 0.6, maxLevel: 1,
+    desc: function (v) { return '+' + Math.round(v * 100) + '% урона ближе 150px · −20% дальше'; },
+    offset: 'слабнет на дистанции',
+    apply: function (p, v) { p.closeRangeBonus = v; } },
+
+  { id: 'frenzy',  icon: '🩸', name: 'Азарт',            base: 0.35, maxLevel: 2,
+    desc: function (v) { return '+' + Math.round(v * 100) + '% скорости · −15% брони'; },
+    offset: '−15% брони',
+    apply: function (p, v) {
+      p.speed *= 1 + v;
+      p.armor = Math.max(0, p.armor - 0.15);
+    } }
+];
+
+/* ============================================================
+   ЭВОЛЮЦИИ ЗАКЛИНАНИЙ — открываются при выполнении условия
+   ============================================================ */
+var EVOLUTIONS = [
+  { id: 'volley', icon: '🌠', name: 'Веер',
+    desc: '+2 снаряда и +10% урона. Базовый выстрел становится шквалом.',
+    need: function (p) { return p.projectiles >= 3; },
+    needText: '3+ снаряда',
+    apply: function (p) { p.projectiles += 2; p.damageMul += 0.10; p.evolutions.volley = true; } },
+
+  { id: 'lance', icon: '🔱', name: 'Копьё',
+    desc: 'Базовый снаряд пронзает всё на пути и поджигает.',
+    need: function (p) { return p.boltPierce >= 2; },
+    needText: 'Пробитие 2+',
+    apply: function (p) { p.boltPierce += 6; p.boltBurn += 4; p.evolutions.lance = true; } },
+
+  { id: 'storm', icon: '⛈', name: 'Гроза',
+    desc: 'Цепь молний бьёт на +2 врага и оглушает их на 0.4с.',
+    need: function (p) { return p.chainMaxJumps >= 4; },
+    needText: 'Цепь 4+ прыжков',
+    apply: function (p) { p.chainMaxJumps += 2; p.chainStun = true; p.evolutions.storm = true; } },
+
+  { id: 'inferno', icon: '🌋', name: 'Инферно',
+    desc: 'Поджог усиливается вдвое, а горящие враги взрываются при смерти.',
+    need: function (p) { return p.boltBurn >= 6; },
+    needText: 'Поджог 6+/с',
+    apply: function (p) { p.boltBurn *= 2; p.deathExplodeBurn = true; p.evolutions.inferno = true; } },
+
+  { id: 'glacier', icon: '🧊', name: 'Ледник',
+    desc: 'Замедленные враги получают +45% урона и не могут ускоряться.',
+    need: function (p) { return p.evolutions.volley || p.boltPierce >= 1; },
+    needText: 'Любое пробитие',
+    apply: function (p) { p.slowVuln = 1.45; p.evolutions.glacier = true; } },
+
+  { id: 'vampire', icon: '🦇', name: 'Кровавый пакт',
+    desc: 'Вампиризм +6%, но −20% максимального HP.',
+    need: function (p) { return p.lifesteal >= 0.04; },
+    needText: 'Вампиризм 4%+',
+    apply: function (p) {
+      p.lifesteal += 0.06;
+      p.maxHp = Math.max(30, Math.round(p.maxHp * 0.8));
+      p.hp = Math.min(p.hp, p.maxHp);
+      p.evolutions.vampire = true;
+    } }
+];
+
+/* ============================================================
+   РЕЛИКВИИ — выбор 1 из 2 после убийства босса
+   ============================================================ */
+var RELICS = [
+  { id: 'echo',   icon: '🔁', name: 'Эхо',            desc: 'Снаряды при попадании выпускают 1 осколок в соседа',
+    apply: function (p) { p.relicEcho = true; } },
+  { id: 'ember',  icon: '♨', name: 'Угли',            desc: 'Смерть врага поджигает всех в радиусе 90',
+    apply: function (p) { p.relicEmber = true; } },
+  { id: 'mirror', icon: '🪞', name: 'Отражение',      desc: 'Щит/неуязвимость отражает снаряды обратно',
+    apply: function (p) { p.relicMirror = true; } },
+  { id: 'vessel', icon: '⚱', name: 'Сосуд душ',       desc: '+25% получаемых душ за забег',
+    apply: function (p) { p.relicSoulMul = (p.relicSoulMul || 1) * 1.25; } },
+  { id: 'anchor', icon: '⚓', name: 'Якорь',           desc: 'Рывок получает +1 заряд и −30% восстановление',
+    apply: function (p) {
+      p.maxDashCharges += 1; p.dashCharges = p.maxDashCharges;
+      p.dashRechargeBase = 0.84;
+    } },
+  { id: 'lumen',  icon: '💡', name: 'Светоч',          desc: '+0.3 маны за каждого убитого врага',
+    apply: function (p) { p.relicLumen = true; } },
+  { id: 'grasp',  icon: '✋', name: 'Хватка',          desc: 'Заклинания накладывают статус дважды',
+    apply: function (p) { p.relicGrasp = 0.35; } },
+  { id: 'thorn',  icon: '🌵', name: 'Тернии',          desc: 'Враги при касании получают 25 урона',
+    apply: function (p) { p.relicThorn = 25; } }
+];
+
+/* ============================================================
+   КЛЮЧЕВЫЕ РУНЫ — меняют правила, а не цифры.
+   Архетип важнее статов: каждая ломает один из базовых законов.
+   ============================================================ */
+var KEY_RUNES = [
+  { id: 'k_focus', icon: '🎯', name: 'Единый фокус', key: true,
+    desc: 'Кд заклинаний −50%, все снаряды бьют в одну точку. Урон по площади −25%.',
+    apply: function (p) {
+      p.cooldownMul *= 0.5;
+      p.focusCast = true;
+      p.aoeMul = (p.aoeMul || 1) * 0.75;
+    } },
+
+  { id: 'k_mana', icon: '◈', name: 'Голодный резонанс', key: true,
+    desc: 'Мана почти не течёт (−80%), но заклинания дешевле на 30%, а убийство даёт 6 ✦.',
+    apply: function (p) {
+      p.manaRegen *= 0.2;
+      p.spellCostMul = (p.spellCostMul || 1) * 0.7;
+      p.killMana = (p.killMana || 0) + 6;
+    } },
+
+  { id: 'k_blood', icon: '🩸', name: 'Тонкая кровь', key: true,
+    desc: '−40% максимального HP, +45% урона и +2% вампиризма. Жить придётся на грани.',
+    apply: function (p) {
+      p.maxHp = Math.max(30, Math.round(p.maxHp * 0.6));
+      p.hp = Math.min(p.hp, p.maxHp);
+      p.damageMul *= 1.45;
+      p.lifesteal += 0.02;
+    } },
+
+  { id: 'k_still', icon: '🗿', name: 'Неподвижная печать', key: true,
+    desc: 'Стоишь на месте 0.9с — урон +60%. Двинулся — бонус пропадает.',
+    apply: function (p) {
+      p.stillFocus = true;
+    } }
+];
+
+/* ============================================================
+   РУНЫ УРОВНЯ — мелкие награды за уровень.
+   Выбор из 3 при каждом level-up, не конкурируют с карточками волн.
+   ============================================================ */
+var RUNES = [
+  { id: 'r_crit',    icon: '🎯', name: 'Метка охотника', desc: '+6% крита',
+    apply: function (p) { p.critChance += 0.06; } },
+  { id: 'r_critdmg', icon: '💥', name: 'Тяжёлый удар',   desc: '+0.25× крит',
+    apply: function (p) { p.critMul += 0.25; } },
+  { id: 'r_pierce',  icon: '➤', name: 'Острый наконечник', desc: '+1 пробитие',
+    apply: function (p) { p.boltPierce += 1; } },
+  { id: 'r_cd',      icon: '⏱', name: 'Быстрый жест',   desc: '-5% кд заклинаний',
+    apply: function (p) { p.cooldownMul = Math.max(0.35, p.cooldownMul * 0.95); } },
+  { id: 'r_mana',    icon: '✦', name: 'Тихий поток',    desc: '+0.6 маны/с',
+    apply: function (p) { p.manaRegen += 0.6; } },
+  { id: 'r_maxmana', icon: '◇', name: 'Резонанс',       desc: '+12 маны',
+    apply: function (p) { p.maxMana += 12; p.mana += 12; } },
+  { id: 'r_regen',   icon: '✚', name: 'Дыхание',        desc: '+0.5 HP/с',
+    apply: function (p) { p.hpRegen += 0.5; } },
+  { id: 'r_hp',      icon: '❤', name: 'Стойкость',      desc: '+8 HP',
+    apply: function (p) { p.maxHp += 8; p.heal(8); } },
+  { id: 'r_speed',   icon: '💨', name: 'Скольжение',    desc: '+4% скорости',
+    apply: function (p) { p.speed *= 1.04; } },
+  { id: 'r_leech',   icon: '🩸', name: 'Жажда',         desc: '+1.5% вампиризма',
+    apply: function (p) { p.lifesteal += 0.015; } },
+  { id: 'r_dash',    icon: '🌀', name: 'Второе дыхание', desc: '+1 заряд рывка', maxStacks: 2,
+    apply: function (p) { p.maxDashCharges += 1; p.dashCharges = p.maxDashCharges; } },
+  { id: 'r_burn',    icon: '🔥', name: 'Тлеющий след',  desc: '+2 поджога посоха',
+    apply: function (p) { p.boltBurn += 2; } }
+];
+
+/* ============================================================
+   РЕАКЦИИ СТИХИЙ — наложение элемента на уже висящий статус
+   ============================================================ */
+var REACTIONS = {
+  shatter: { color: '#ffd166', label: 'РАСКОЛ' },
+  toxic:   { color: '#8aff4d', label: 'ТОКСИН' },
+  fragile: { color: '#9ee8ff', label: 'ХРУПКОСТЬ' },
+  plasma:  { color: '#e8b3ff', label: 'ПЛАЗМА' },
+  steam:   { color: '#d8e8ff', label: 'ПАР' }
+};
+
 var META_STATS = [
   { id: 'hp',       icon: '❤', name: 'Здоровье',    baseCost: 50, costScale: 1.6, maxLevel: 5,
     desc: function (lvl) { return '+' + (lvl * 10) + ' HP'; },
@@ -178,20 +381,33 @@ function costFor(upg, level) {
 }
 
 /* ============================================================
-   ВРАГИ И БОССЫ — усилены для сложности
+   ВРАГИ И БОССЫ — роли + экспоненциальная кривая после волны 20
    ============================================================ */
 var ENEMY_TYPES = {
-  imp:    { hp: 22, speed: 62, damage: 8,  radius: 12, xp: 3,  color: '#ff5b6e', colorDark: '#a02134', glyph: 'imp' },
-  wraith: { hp: 34, speed: 84, damage: 11, radius: 13, xp: 5,  color: '#b56bff', colorDark: '#5c2a94', glyph: 'wraith' },
-  brute:  { hp: 95, speed: 42, damage: 20, radius: 20, xp: 12, color: '#ff9a3c', colorDark: '#8f4d00', glyph: 'brute' },
-  shade:  { hp: 55, speed: 70, damage: 14, radius: 15, xp: 8,  color: '#4de0ff', colorDark: '#136b85', glyph: 'shade' }
+  imp:    { hp: 22, speed: 92,  damage: 8,  radius: 12, xp: 3,  color: '#ff5b6e', colorDark: '#a02134', glyph: 'imp',    role: 'chaser',  name: 'Бес' },
+  wraith: { hp: 34, speed: 122, damage: 11, radius: 13, xp: 5,  color: '#b56bff', colorDark: '#5c2a94', glyph: 'wraith', role: 'phaser',  name: 'Призрак' },
+  brute:  { hp: 95, speed: 62,  damage: 20, radius: 20, xp: 12, color: '#ff9a3c', colorDark: '#8f4d00', glyph: 'brute',  role: 'charger', name: 'Громила' },
+  shade:  { hp: 55, speed: 100, damage: 14, radius: 15, xp: 8,  color: '#4de0ff', colorDark: '#136b85', glyph: 'shade',  role: 'caster',  name: 'Тень' },
+  acolyte:{ hp: 70, speed: 78,  damage: 10, radius: 16, xp: 14, color: '#9dff8a', colorDark: '#2f7a22', glyph: 'acolyte', role: 'support', name: 'Аколит' }
+};
+
+/* Аффиксы элит: элита получает один случайный модификатор поведения */
+var ELITE_AFFIXES = {
+  shield: { name: 'Щит',    color: '#7fdcff', desc: 'Удвоенный запас HP' },
+  venom:  { name: 'Яд',     color: '#8aff4d', desc: 'Травит при касании' },
+  berserk:{ name: 'Берсерк', color: '#ff5b6e', desc: 'Ускоряется при потере HP' },
+  swift:  { name: 'Стремительный', color: '#ffc857', desc: 'Быстрее обычного элитника' }
 };
 
 var BOSS_TYPES = [
-  { id: 'devourer', name: 'Пожиратель Бездны', color: '#ff3355', colorDark: '#5a1020', shape: 'octagon' },
-  { id: 'summoner', name: 'Архилич',           color: '#b56bff', colorDark: '#3a0e5e', shape: 'spikes' },
-  { id: 'mage',     name: 'Безумный Маг',      color: '#4d9dff', colorDark: '#0e2a52', shape: 'star' },
-  { id: 'titan',    name: 'Вечный Страж',      color: '#ff9a3c', colorDark: '#5a3010', shape: 'hex' }
+  { id: 'devourer', name: 'Пожиратель Бездны', color: '#ff3355', colorDark: '#5a1020',
+    tagline: 'Вихрь, рывок и разломы пустоты' },
+  { id: 'summoner', name: 'Архилич',           color: '#b56bff', colorDark: '#3a0e5e',
+    tagline: 'Стаи, сферы и проклятая земля' },
+  { id: 'mage',     name: 'Безумный Маг',      color: '#4d9dff', colorDark: '#0e2a52',
+    tagline: 'Спираль, телепорт и рунные круги' },
+  { id: 'titan',    name: 'Вечный Страж',      color: '#ff9a3c', colorDark: '#5a3010',
+    tagline: 'Слэм, кольца и огненные разломы' }
 ];
 
 function pickBossType(wave) {

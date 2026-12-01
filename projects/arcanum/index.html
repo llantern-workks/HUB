@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=11">
+<link rel="stylesheet" href="css/style.css?v=16">
 </head>
 <body>
 
@@ -53,8 +53,8 @@
 
       <div class="menu-hints">
         <div class="hint-row"><span class="dot blue"></span><b>Левая половина</b> — палец двигает мага</div>
-        <div class="hint-row"><span class="dot gold"></span><b>Правая половина</b> — целься и держи</div>
-        <div class="hint-row"><span class="dot violet"></span><b>WASD</b> — движение на клавиатуре</div>
+        <div class="hint-row"><span class="dot gold"></span><b>Правая половина</b> — удерживай для стрельбы (цель ловится сама)</div>
+        <div class="hint-row"><span class="dot violet"></span><b>Пробел / даблтап</b> — рывок · <b>1–5</b> — заклинания</div>
       </div>
 
       <div class="menu-stats">
@@ -88,9 +88,26 @@
     </div>
   </div>
 
+  <div class="screen" id="screen-runes">
+    <div class="panel">
+      <h2 class="title-sm">УРОВЕНЬ <span id="rune-level">2</span></h2>
+      <p class="subtitle small">Выбери руну</p>
+      <div class="rune-list" id="rune-list"></div>
+    </div>
+  </div>
+
+  <div class="screen" id="screen-relic">
+    <div class="panel panel-wide">
+      <h2 class="title-sm">РЕЛИКВИЯ БОССА</h2>
+      <p class="subtitle small">Выбери одну</p>
+      <div class="cards" id="relic-list"></div>
+    </div>
+  </div>
+
   <div class="screen" id="screen-pause">
     <div class="panel">
       <h2 class="title-sm">ПАУЗА</h2>
+      <div class="pause-build" id="pause-build"></div>
       <button class="btn btn-primary" id="btn-resume">ПРОДОЛЖИТЬ</button>
       <button class="btn btn-ghost" id="btn-fullscreen-2">🖥 ПОЛНЫЙ ЭКРАН</button>
       <button class="btn btn-ghost" id="btn-mute-2">🔊 ЗВУК</button>
@@ -101,6 +118,7 @@
   <div class="screen" id="screen-over">
     <div class="panel">
       <h2 class="title-sm danger">ТЫ ПАЛ</h2>
+      <div class="death-cause" id="over-cause"></div>
       <div class="stats">
         <div class="stat"><span>Волна</span><b id="over-wave">0</b></div>
         <div class="stat"><span>Убито</span><b id="over-kills">0</b></div>
@@ -141,19 +159,25 @@
 
   <div id="hud-buttons">
     <button id="btn-pause" aria-label="Пауза">❚❚</button>
-    <button class="spell-btn" id="btn-spell-0"><span class="icon"></span><span class="cost"></span><span class="cd-mask"></span></button>
-    <button class="spell-btn" id="btn-spell-1"><span class="icon"></span><span class="cost"></span><span class="cd-mask"></span></button>
-    <button class="spell-btn" id="btn-spell-2"><span class="icon"></span><span class="cost"></span><span class="cd-mask"></span></button>
-    <button class="spell-btn" id="btn-spell-3"><span class="icon"></span><span class="cost"></span><span class="cd-mask"></span></button>
-    <button class="spell-btn" id="btn-spell-4"><span class="icon"></span><span class="cost"></span><span class="cd-mask"></span></button>
+    <button id="btn-autoaim" aria-label="Автоматическое наведение">🎯 АВТО</button>
+    <button id="btn-dash" aria-label="Рывок">
+      <span class="dash-icon">🌀</span>
+      <span class="dash-count">2</span>
+      <span class="dash-mask"></span>
+    </button>
+    <button class="spell-btn" id="btn-spell-0"><span class="icon"></span><span class="cost"></span><span class="lock-reason"></span><span class="cd-mask"></span></button>
+    <button class="spell-btn" id="btn-spell-1"><span class="icon"></span><span class="cost"></span><span class="lock-reason"></span><span class="cd-mask"></span></button>
+    <button class="spell-btn" id="btn-spell-2"><span class="icon"></span><span class="cost"></span><span class="lock-reason"></span><span class="cd-mask"></span></button>
+    <button class="spell-btn" id="btn-spell-3"><span class="icon"></span><span class="cost"></span><span class="lock-reason"></span><span class="cd-mask"></span></button>
+    <button class="spell-btn" id="btn-spell-4"><span class="icon"></span><span class="cost"></span><span class="lock-reason"></span><span class="cd-mask"></span></button>
   </div>
 </div>
 
-<script src="js/core.js?v=11"></script>
-<script src="js/data.js?v=11"></script>
-<script src="js/entities.js?v=11"></script>
-<script src="js/book.js?v=11"></script>
-<script src="js/game.js?v=11"></script>
-<script src="js/main.js?v=11"></script>
+<script src="js/core.js?v=16"></script>
+<script src="js/data.js?v=16"></script>
+<script src="js/entities.js?v=16"></script>
+<script src="js/book.js?v=16"></script>
+<script src="js/game.js?v=16"></script>
+<script src="js/main.js?v=16"></script>
 </body>
 </html>
