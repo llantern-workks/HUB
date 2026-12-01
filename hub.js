@@ -1322,15 +1322,16 @@
     const machine = slotsEl.querySelector('.slots__machine');
     if (!arm || !machine) return;
 
-    const MAX_DEG = 52;
-    const TRIGGER_DEG = 26;
+    // Ручка ходит строго вниз по пазу: MAX_PULL px хода, порог — половина
+    const MAX_PULL = 52;
+    const TRIGGER_PULL = 26;
     let dragging = false;
     let startY = 0;
-    let deg = 0;
+    let pull = 0;
 
-    const setDeg = (value) => {
-      deg = Math.max(0, Math.min(MAX_DEG, value));
-      arm.style.transform = `rotate(${deg}deg)`;
+    const setPull = (value) => {
+      pull = Math.max(0, Math.min(MAX_PULL, value));
+      arm.style.transform = `translateY(${pull}px)`;
     };
 
     slotsLever.addEventListener('pointerdown', (e) => {
@@ -1339,25 +1340,23 @@
       dragging = true;
       startY = e.clientY;
       machine.classList.add('is-dragging');
-      setDeg(0);
+      setPull(0);
       try { slotsLever.setPointerCapture(e.pointerId); } catch (err) {}
     });
 
     slotsLever.addEventListener('pointermove', (e) => {
       if (!dragging) return;
-      const dy = e.clientY - startY;
-      setDeg((dy / 140) * MAX_DEG);
+      setPull(e.clientY - startY);
     });
 
     const release = () => {
       if (!dragging) return;
       dragging = false;
       machine.classList.remove('is-dragging');
-      const triggered = deg >= TRIGGER_DEG;
-      if (triggered) {
+      if (pull >= TRIGGER_PULL) {
         spinSlots();
       } else {
-        setDeg(0);
+        setPull(0);
       }
     };
 

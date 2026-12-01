@@ -1301,18 +1301,20 @@ body.brutal .brand__mark { transform: rotate(-8deg); }
   border-radius: 4px;
 }
 
+/* Шток ходит строго вниз: только translateY, без вращения */
 .lever__arm {
   position: absolute;
   top: 46px;
   left: 50%;
   width: 12px;
   height: calc(100% - 60px);
+  margin-left: -6px;
   background: linear-gradient(to right, #b9bcc4, #eef0f4 42%, #8e929c);
   border: 2.5px solid var(--ink);
   border-radius: 6px;
-  transform-origin: 50% 0;
-  transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
-  transform: translateX(-50%);
+  transition: transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1);
+  transform: translateY(0);
+  will-change: transform;
 }
 .lever__knob {
   position: absolute;
@@ -1328,7 +1330,7 @@ body.brutal .brand__mark { transform: rotate(-8deg); }
     inset -5px -5px 0 rgba(0,0,0,0.22),
     inset 5px 5px 0 rgba(255,255,255,0.35),
     3px 3px 0 var(--ink);
-  transition: box-shadow 0.15s;
+  transition: box-shadow 0.15s, background 0.15s;
 }
 .lever:hover .lever__knob {
   box-shadow:
@@ -1337,15 +1339,22 @@ body.brutal .brand__mark { transform: rotate(-8deg); }
     5px 5px 0 var(--ink);
 }
 
-/* Потянули: рычаг уходит вниз и замирает */
+/* Потянули: ручка уезжает вниз по пазу и замирает */
 .slots__machine.is-pulled .lever__arm {
-  transform: translateX(-50%) rotate(52deg);
+  transform: translateY(52px);
   transition: transform 0.12s ease-out;
 }
 .slots__machine.is-dragging .lever__arm { transition: none; }
-.slots__machine.is-pulled .lever__knob { background: #c0271f; }
+.slots__machine.is-pulled .lever__knob {
+  background: #c0271f;
+  box-shadow:
+    inset -5px -5px 0 rgba(0,0,0,0.3),
+    inset 5px 5px 0 rgba(255,255,255,0.2),
+    2px 2px 0 var(--ink);
+}
 
-/* ═══════════════════ АДАПТИВ ═══════════════════ */@media (max-width: 820px) {
+/* ═══════════════════ АДАПТИВ ═══════════════════ */
+@media (max-width: 820px) {
   .hub-header {
     flex-wrap: wrap;
     gap: 10px;
