@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#fef3c7">
-<meta name="description" content="Мой личный хаб веб-проектов и Minecraft-скинов">
+<meta name="description" content="Мой личный хаб: игры, Minecraft-скины и другие проекты">
 <title>Мои проекты</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="hub.css">
@@ -71,18 +71,11 @@
 </svg>
 <!-- ═══════════ ШАПКА ═══════════ -->
 <header class="hub-header">
-  <a class="brand" href="./" aria-label="На главную">
+  <a class="brand" href="#view=home" aria-label="На главную">
     <span class="brand__mark" id="egg-trigger" role="button" tabindex="0"
           aria-label="Знак хаба" title="✦">✦</span>
     <span class="brand__name">Проекты</span>
   </a>
-
-  <nav class="hub-nav" aria-label="Разделы">
-    <button class="hub-nav__btn is-active" data-view="all">Все</button>
-    <button class="hub-nav__btn" data-view="favorites">★ Избранное</button>
-    <button class="hub-nav__btn" data-view="recent">🕒 Недавние</button>
-    <button class="hub-nav__btn" data-view="skins">🎨 Скины</button>
-  </nav>
 
   <div class="search">
     <svg class="search__icon" width="16" height="16" viewBox="0 0 24 24" fill="none"
@@ -97,12 +90,24 @@
   </div>
 </header>
 
-<!-- ═══════════ HERO (проекты) ═══════════ -->
-<section class="hero" id="hero-default">
+<!-- ═══════════ HERO ═══════════ -->
+<section class="hero" id="hero">
+  <!-- Слайдер разделов: «Главная» всегда в середине -->
+  <div class="views" id="views">
+    <div class="views__track" id="views-track" role="tablist" aria-label="Разделы хаба">
+      <span class="views__thumb" id="views-thumb" aria-hidden="true"></span>
+      <button class="views__btn" data-view="games" role="tab" aria-selected="false" type="button">Игры</button>
+      <button class="views__btn" data-view="skins" role="tab" aria-selected="false" type="button">Скины</button>
+      <button class="views__btn is-active" data-view="home" role="tab" aria-selected="true" type="button">Главная</button>
+      <button class="views__btn" data-view="favorites" role="tab" aria-selected="false" type="button">Избранное</button>
+      <button class="views__btn" data-view="other" role="tab" aria-selected="false" type="button">Другие проекты</button>
+    </div>
+  </div>
+
   <h1 class="hero__title">
-    <span class="hero__title-tag">Коллекция<br>проектов</span>
+    <span class="hero__title-tag" id="hero-title">Коллекция<br>проектов</span>
   </h1>
-  <p class="hero__subtitle">Все игры и эксперименты в одном месте.</p>
+  <p class="hero__subtitle" id="hero-subtitle">Всего понемногу: игры, скины и будущие проекты.</p>
 
   <div class="hero__stats" role="list">
     <div class="stat" role="listitem">
@@ -110,23 +115,16 @@
       <div class="stat__label">проектов</div>
     </div>
     <div class="stat" role="listitem">
+      <div class="stat__value" id="stat-skins">0</div>
+      <div class="stat__label">скинов</div>
+    </div>
+    <div class="stat" role="listitem">
       <div class="stat__value" id="stat-fav">0</div>
       <div class="stat__label">в избранном</div>
     </div>
-  </div>
-</section>
-
-<!-- ═══════════ HERO (скины) ═══════════ -->
-<section class="hero" id="hero-skins">
-  <h1 class="hero__title">
-    <span class="hero__title-tag">Мои<br>скины</span>
-  </h1>
-  <p class="hero__subtitle">3D-просмотр, скачивание и ссылки на ely.by.</p>
-
-  <div class="hero__stats" role="list">
     <div class="stat" role="listitem">
-      <div class="stat__value" id="skin-total">0</div>
-      <div class="stat__label">скинов</div>
+      <div class="stat__value" id="stat-time">0</div>
+      <div class="stat__label">в играх</div>
     </div>
   </div>
 </section>
@@ -155,27 +153,8 @@
   </div>
 </div>
 
-<!-- ═══════════ ПРОЕКТЫ ═══════════ -->
-<main class="grid" id="grid" aria-live="polite"></main>
-
-<!-- ═══════════ СКИНЫ ═══════════ -->
-<main class="skins-grid" id="skins-grid"></main>
-
-<!-- ═══════════ ПУСТО: ПРОЕКТЫ ═══════════ -->
-<div class="empty" id="empty" hidden>
-  <div class="empty__icon">◌</div>
-  <div class="empty__title">Ничего не найдено</div>
-  <div class="empty__text" id="empty-text">Попробуй другой запрос или сними фильтр.</div>
-</div>
-
-<!-- ═══════════ ПУСТО: СКИНЫ ═══════════ -->
-<div class="empty" id="skins-empty" hidden>
-  <div class="empty__icon">🎨</div>
-  <div class="empty__title">Пока нет скинов</div>
-  <div class="empty__text">
-    Добавь PNG в папку <code>skins/</code> и запиши его в <code>skins.json</code>.
-  </div>
-</div>
+<!-- ═══════════ ЕДИНАЯ ЛЕНТА (игры + скины + другое) ═══════════ -->
+<main class="feed" id="feed" aria-live="polite"></main>
 
 <!-- ═══════════ ОШИБКА ═══════════ -->
 <div class="empty" id="load-error" hidden>
@@ -188,7 +167,7 @@
 <footer class="hub-footer">
   <span>© 2026 · lantern-works</span>
   <span class="hub-footer__dot">·</span>
-  <button class="hub-footer__reset" id="reset-btn" type="button" title="Сбросить избранное и историю">
+  <button class="hub-footer__reset" id="reset-btn" type="button" title="Сбросить избранное и статистику">
     сбросить данные
   </button>
 </footer>
@@ -280,8 +259,8 @@
 
     <button class="lever" id="slots-lever" type="button"
             aria-label="Дёрнуть ручку — запустить слот-машину">
-      <span class="lever__track"></span>
-      <span class="lever__arm"><span class="lever__knob"></span></span>
+      <span class="lever__base" aria-hidden="true"></span>
+      <span class="lever__arm" aria-hidden="true"><span class="lever__knob"></span></span>
     </button>
   </div>
 </div>

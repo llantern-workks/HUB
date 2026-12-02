@@ -1,37 +1,42 @@
 /* ============================================================================
-   ХАБ ПРОЕКТОВ · hub.js · v2026-12-01-1
+   Х Т · hub.js · v2026-12-10-1
 
-   Что нового:
-     • Пасхалки (см. блок «ПАСХАЛКИ» в конце файла):
-       – тройной клик по ✦ в шапке → слот-машина «Удача»;
-       – Konami-код → режим «Брутализм 2.0» (Esc выключает, состояние в LS);
+   то нового:
+     • диная главная: игры, скины и другие проекты в одной ленте.
+     • азделы-слайдер: гры · Скины · Я · збранное · ругие проекты.
+     • а карточках игр: сколько раз запускали и сколько времени провели в игре.
+     • аздел «едавние» убран.
+     • асхалки (см. блок «СХ» в конце файла):
+       – тройной клик по ✦ в шапке → слот-машина «дача»;
+       – Konami-код → режим «рутализм 2.0» (Esc выключает, состояние в LS);
        – долгий клик по карточке → raw JSON записи из projects.json;
        – projects.json: "hidden": true → карточка видна только по #project=<id>.
-     • Скрытые проекты не попадают в счётчик, фильтр категорий и слот-машину.
    ============================================================================ */
 (function () {
   'use strict';
 
-  const HUB_VERSION = '2026-12-01-1';
-  const STORAGE_FAV = 'hub_favorites_v1';
-  const STORAGE_RECENT = 'hub_recent_v1';
-  const CLEAN_KEY = 'hub_cleaned_' + HUB_VERSION;
-  const RECENT_MAX = 12;
+  const HUB_VERSION    = '2026-12-10-1';
+  const STORAGE_FAV    = 'hub_favorites_v1';
+  const STORAGE_STATS  = 'hub_stats_v1';
+  const CLEAN_KEY      = 'hub_cleaned_' + HUB_VERSION;
+  const SKIN_FAV       = 'skin:';
+  const PLAY_FLUSH_MS  = 10000;
 
   /* ---------------- DOM ---------------- */
-  const $ = (sel) => document.querySelector(sel);
+  const $  = (sel) => document.querySelector(sel);
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
-  const grid         = $('#grid');
-  const skinsGrid    = $('#skins-grid');
+  const feed         = $('#feed');
   const searchInp    = $('#search-input');
-  const emptyEl      = $('#empty');
-  const emptyText    = $('#empty-text');
-  const skinsEmptyEl = $('#skins-empty');
   const loadErr      = $('#load-error');
   const statTotal    = $('#stat-total');
+  const statSkins    = $('#stat-skins');
   const statFav      = $('#stat-fav');
-  const skinTotal    = $('#skin-total');
+  const statTime     = $('#stat-time');
+  const heroTitle    = $('#hero-title');
+  const heroSubtitle = $('#hero-subtitle');
+  const viewsTrack   = $('#views-track');
+  const viewsThumb   = $('#views-thumb');
   const modal        = $('#modal');
   const modalFrame   = $('#modal-frame');
   const modalIcon    = $('#modal-icon');
@@ -57,18 +62,45 @@
   const tagbarMenu    = $('#tagbar-menu');
   const tagbarInner   = tagbarMenu ? tagbarMenu.querySelector('.tagbar__menu-inner') : null;
 
+  /* ---------------- Тексты разделов ---------------- */
+  const VIEW_META = {
+    home: {
+      title: 'Коллекция<br>проектов',
+      sub: 'Всё понемногу: игры, скины и будущие проекты в одном месте.'
+    },
+    games: {
+      title: 'Игры',
+      sub: 'Рогалики, песочницы и эксперименты — запускаются прямо здесь.'
+    },
+    skins: {
+      title: 'Мои<br>скины',
+      sub: '3D-просмотр, скачивание и ссылки на ely.by.'
+    },
+    favorites: {
+      title: 'Избранное',
+      sub: 'Всё, что ты отметил звёздочкой.'
+    },
+    other: {
+      title: 'Другие<br>проекты',
+      sub: 'Сервер, сайты и чужие работы. Раздел скоро наполнится.'
+    }
+  };
+  const VALID_VIEWS = Object.keys(VIEW_META);
+
   /* ---------------- State ---------------- */
   let allProjects = [];
   let allSkins    = [];
+  let projectsReady = false;
   let favorites   = loadSet(STORAGE_FAV);
-  let recent      = loadArray(STORAGE_RECENT);
-  let activeView  = 'all';    // all | favorites | recent | skins
-  let activeTag   = 'all';    // 'all' или конкретный тег
+  let stats       = loadStats();
+  let activeView  = 'home';   // home | games | skins | favorites | other
+  let activeTag   = 'all';
   let query       = '';
   let openProject = null;
   let openSkin    = null;
   let skinViewers = new Map();
   let skinObserver = null;
+  let playSession = null;     // { id, started }
 
   /* пасхалки */
   const BRUTAL_KEY = 'hub_brutal_v1';
@@ -91,18 +123,53 @@
   function saveSet(key, set) {
     try { localStorage.setItem(key, JSON.stringify(Array.from(set))); } catch (e) {}
   }
-  function loadArray(key) {
+  function loadStats() {
     try {
-      const raw = localStorage.getItem(key);
-      const arr = raw ? JSON.parse(raw) : [];
-      return Array.isArray(arr) ? arr : [];
-    } catch (e) { return []; }
+      const raw = localStorage.getItem(STORAGE_STATS);
+      const obj = raw ? JSON.parse(raw) : {};
+      return (obj && typeof obj === 'object' && !Array.isArray(obj)) ? obj : {};
+    } catch (e) { return {}; }
   }
-  function saveArray(key, arr) {
-    try { localStorage.setItem(key, JSON.stringify(arr)); } catch (e) {}
+  function saveStats() {
+    try { localStorage.setItem(STORAGE_STATS, JSON.stringify(stats)); } catch (e) {}
+  }
+  function statsFor(id) {
+    const s = stats[id];
+    return { launches: (s && s.launches) || 0, ms: (s && s.ms) || 0 };
+  }
+  function recordLaunch(id) {
+    if (!id) return;
+    const s = stats[id] || (stats[id] = { launches: 0, ms: 0 });
+    s.launches = (s.launches || 0) + 1;
+    s.last = Date.now();
+    saveStats();
+  }
+  function addPlayTime(id, ms) {
+    if (!id || !(ms > 0)) return;
+    const s = stats[id] || (stats[id] = { launches: 0, ms: 0 });
+    s.ms = (s.ms || 0) + ms;
+    saveStats();
   }
 
-  /* ---------------- Утилиты ---------------- */
+  /* ---------------- чёт времени в игре ---------------- */
+  function startPlaySession(id) {
+    stopPlaySession();
+    playSession = { id: id, started: Date.now() };
+  }
+  function flushPlaySession() {
+    if (!playSession) return;
+    const now = Date.now();
+    addPlayTime(playSession.id, now - playSession.started);
+    playSession.started = now;
+  }
+  function stopPlaySession() {
+    if (!playSession) return;
+    flushPlaySession();
+    playSession = null;
+    updateStats();
+  }
+
+  /* ---------------- тилиты ---------------- */
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -123,10 +190,12 @@
 
   function safePath(p) {
     if (!p) return '';
+    if (/^https?:\/\//i.test(String(p))) return String(p);
     let path = String(p).replace(/^\/+/, '');
     if (!path.endsWith('/') && !path.endsWith('.html')) path += '/';
     return path;
   }
+
   function toast(msg) {
     if (!toastEl) return;
     toastEl.textContent = msg;
@@ -145,8 +214,45 @@
     return 'yellow';
   }
 
+  function kindOf(p) {
+    return (p && p.kind) || 'game';
+  }
+  function isGame(p) {
+    return kindOf(p) === 'game';
+  }
+
+  function plural(n, one, few, many) {
+    const a = Math.abs(n) % 100;
+    const b = a % 10;
+    if (a > 10 && a < 20) return many;
+    if (b > 1 && b < 5) return few;
+    if (b === 1) return one;
+    return many;
+  }
+
+  /* «12 мин», «1 ч 20 мин», «3 ч» */
+  function formatPlaytime(ms) {
+    const totalMin = Math.floor((ms || 0) / 60000);
+    if (totalMin < 1) return 'меньше минуты';
+    if (totalMin < 60) return totalMin + ' мин';
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    return m ? h + ' ч ' + m + ' мин' : h + ' ч';
+  }
+
+  /* омпактно для счётчика в hero: «12 мин», «3 ч 20 м» */
+  function formatPlaytimeShort(ms) {
+    const totalMin = Math.floor((ms || 0) / 60000);
+    if (totalMin < 1) return '0 м';
+    if (totalMin < 60) return totalMin + ' м';
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    return m ? h + ' ч ' + m + ' м' : h + ' ч';
+  }
+
   /* ---------------- Cache-busting версия проекта ---------------- */
   async function getProjectVersion(proj) {
+    if (/^https?:\/\//i.test(String(proj.path || ''))) return 'ext';
     try {
       const url = safePath(proj.path) + 'index.html';
       const res = await fetch(url, { method: 'HEAD', cache: 'no-store' });
@@ -164,7 +270,7 @@
     return 'fb' + String(v).replace(/[^a-z0-9]/gi, '');
   }
 
-  /* ---------------- Очистка устаревших SW ---------------- */
+  /* ---------------- чистка устаревших SW ---------------- */
   async function cleanupStaleGameCaches() {
     if (!('serviceWorker' in navigator)) return;
     try { if (localStorage.getItem(CLEAN_KEY) === '1') return; } catch (e) {}
@@ -214,69 +320,139 @@
     restoreBrutal();
     loadSkins();
     fetchProjects();
+
+    setInterval(() => { flushPlaySession(); }, PLAY_FLUSH_MS);
+
+    let resizeTimer = 0;
+    window.addEventListener('resize', () => {
+      moveViewThumb();
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(measureSkinsRow, 80);
+    });
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => {
+        moveViewThumb();
+        measureSkinsRow();
+      });
+    }
+  }
+
+  /* ---------------- Слайдер разделов ---------------- */
+  function moveViewThumb() {
+    if (!viewsTrack || !viewsThumb) return;
+    const active = viewsTrack.querySelector('.views__btn.is-active');
+    if (!active) return;
+    viewsThumb.style.width = active.offsetWidth + 'px';
+    viewsThumb.style.transform = 'translateX(' + active.offsetLeft + 'px)';
+    viewsThumb.classList.add('is-ready');
+
+    // а узких экранах трек скроллится — держим активную кнопку в кадре
+    if (viewsTrack.scrollWidth > viewsTrack.clientWidth + 1) {
+      const pad = 12;
+      const left = active.offsetLeft - pad;
+      const right = active.offsetLeft + active.offsetWidth + pad;
+      if (left < viewsTrack.scrollLeft) {
+        viewsTrack.scrollLeft = left;
+      } else if (right > viewsTrack.scrollLeft + viewsTrack.clientWidth) {
+        viewsTrack.scrollLeft = right - viewsTrack.clientWidth;
+      }
+    }
+  }
+
+  function updateViewButtons() {
+    if (!viewsTrack) return;
+    viewsTrack.querySelectorAll('.views__btn').forEach((b) => {
+      const on = b.dataset.view === activeView;
+      b.classList.toggle('is-active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+      b.tabIndex = on ? 0 : -1;
+    });
+    moveViewThumb();
   }
 
   /* ---------------- События ---------------- */
   function bindEvents() {
+    let searchTimer = 0;
     searchInp.addEventListener('input', () => {
-      query = searchInp.value.trim().toLowerCase();
-      if (activeView !== 'skins') render();
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        query = searchInp.value.trim().toLowerCase();
+        render();
+      }, 120);
     });
 
-    $$('.hub-nav__btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
+    if (viewsTrack) {
+      viewsTrack.addEventListener('click', (e) => {
+        const btn = e.target.closest('.views__btn');
+        if (!btn) return;
         setView(btn.dataset.view);
       });
-    });
+      viewsTrack.addEventListener('keydown', (e) => {
+        const btn = e.target.closest('.views__btn');
+        if (!btn) return;
+        const idx = VALID_VIEWS.indexOf(activeView);
+        let next = -1;
+        if (e.key === 'ArrowRight') next = (idx + 1) % VALID_VIEWS.length;
+        else if (e.key === 'ArrowLeft') next = (idx - 1 + VALID_VIEWS.length) % VALID_VIEWS.length;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = VALID_VIEWS.length - 1;
+        if (next < 0) return;
+        e.preventDefault();
+        setView(VALID_VIEWS[next]);
+        const nextBtn = viewsTrack.querySelector('.views__btn[data-view="' + activeView + '"]');
+        if (nextBtn) nextBtn.focus();
+      });
+    }
 
-    grid.addEventListener('click', (e) => {
-      // Клик по «изнанке» карточки закрывает её и не запускает проект
-      if (e.target.closest('.card__json')) return;
+    if (feed) {
+      feed.addEventListener('click', (e) => {
+        // знанка карточки закрывает себя и не запускает проект
+        if (e.target.closest('.card__json')) return;
 
-      const favBtn = e.target.closest('.card__fav');
-      if (favBtn) {
-        e.stopPropagation();
-        toggleFavorite(favBtn.dataset.id);
-        return;
-      }
-      const launchBtn = e.target.closest('.card__launch');
-      if (launchBtn) {
-        e.stopPropagation();
-        const id = launchBtn.dataset.id;
-        const proj = allProjects.find((p) => p.id === id);
-        if (proj) openProjectModal(proj);
-        return;
-      }
-      const card = e.target.closest('.card');
-      if (card && card.dataset.id) {
-        const proj = allProjects.find((p) => p.id === card.dataset.id);
-        if (proj) openProjectModal(proj);
-      }
-    });
-
-    bindLongPress();
-
-    if (skinsGrid) {
-      skinsGrid.addEventListener('click', (e) => {
-        const actionBtn = e.target.closest('[data-skin-action]');
-        if (actionBtn) {
+        const projFav = e.target.closest('[data-fav-project]');
+        if (projFav) {
           e.stopPropagation();
-          const id = actionBtn.dataset.id;
-          const skin = allSkins.find((s) => s.id === id);
+          toggleFavorite(projFav.dataset.favProject);
+          return;
+        }
+        const skinFav = e.target.closest('[data-fav-skin]');
+        if (skinFav) {
+          e.stopPropagation();
+          toggleSkinFavorite(skinFav.dataset.favSkin);
+          return;
+        }
+        const skinAction = e.target.closest('[data-skin-action]');
+        if (skinAction) {
+          e.stopPropagation();
+          const skin = allSkins.find((s) => s.id === skinAction.dataset.id);
           if (!skin) return;
-          const action = actionBtn.dataset.skinAction;
-          if (action === 'download') downloadSkin(skin);
-          else if (action === 'view') openSkinModal(skin);
+          if (skinAction.dataset.skinAction === 'download') downloadSkin(skin);
+          else if (skinAction.dataset.skinAction === 'view') openSkinModal(skin);
           return;
         }
         if (e.target.closest('a')) return;
-        const card = e.target.closest('.skin-card');
+
+        const launchBtn = e.target.closest('.card__launch');
+        if (launchBtn) {
+          e.stopPropagation();
+          const proj = allProjects.find((p) => p.id === launchBtn.dataset.id);
+          if (proj) openProjectModal(proj);
+          return;
+        }
+        const card = e.target.closest('.card');
         if (card && card.dataset.id) {
-          const skin = allSkins.find((s) => s.id === card.dataset.id);
+          const proj = allProjects.find((p) => p.id === card.dataset.id);
+          if (proj) { openProjectModal(proj); return; }
+        }
+        const skinCard = e.target.closest('.skin-card');
+        if (skinCard && skinCard.dataset.id) {
+          const skin = allSkins.find((s) => s.id === skinCard.dataset.id);
           if (skin) openSkinModal(skin);
         }
       });
     }
+
+    bindLongPress();
 
     modal.addEventListener('click', (e) => {
       if (e.target.closest('[data-close]')) closeProjectModal();
@@ -301,11 +477,11 @@
         if (!modal.hidden) { closeProjectModal(); return; }
         if (isTagbarOpen()) { closeTagbar(); return; }
       }
-      if (e.key === '/' && document.activeElement !== searchInp && activeView !== 'skins') {
+      if (e.key === '/' && document.activeElement !== searchInp) {
         e.preventDefault();
         searchInp.focus();
       }
-      if (/^[1-9]$/.test(e.key) && modal.hidden && document.activeElement !== searchInp && activeView !== 'skins') {
+      if (/^[1-9]$/.test(e.key) && modal.hidden && document.activeElement !== searchInp) {
         const list = getVisibleProjects();
         const p = list[parseInt(e.key, 10) - 1];
         if (p) openProjectModal(p);
@@ -314,11 +490,11 @@
 
     if (resetBtn) {
       resetBtn.addEventListener('click', () => {
-        if (!confirm('Сбросить избранное и историю посещений?')) return;
+        if (!confirm('Сбросить избранное и статистику игр?')) return;
         favorites.clear();
-        recent = [];
+        stats = {};
         saveSet(STORAGE_FAV, favorites);
-        saveArray(STORAGE_RECENT, recent);
+        saveStats();
         updateStats();
         render();
         toast('Данные сброшены');
@@ -331,18 +507,24 @@
         updateStats();
         render();
       }
-      if (e.key === STORAGE_RECENT) {
-        recent = loadArray(STORAGE_RECENT);
+      if (e.key === STORAGE_STATS) {
+        stats = loadStats();
+        updateStats();
         render();
       }
     });
 
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) flushPlaySession();
+    });
+
     window.addEventListener('beforeunload', () => {
+      stopPlaySession();
       disposeAllSkinViewers();
     });
   }
 
-  /* ---------------- Долгий клик по карточке ---------------- */
+  /* ---------------- олгий клик по карточке ---------------- */
   function bindLongPress() {
     let pressTimer = null;
     let pressedCard = null;
@@ -355,9 +537,9 @@
       pressedCard = null;
     };
 
-    grid.addEventListener('pointerdown', (e) => {
+    feed.addEventListener('pointerdown', (e) => {
       const card = e.target.closest('.card');
-      if (!card) return;
+      if (!card || card.classList.contains('skin-card')) return;
       if (e.target.closest('.card__fav, .card__launch, .card__json')) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
 
@@ -375,11 +557,10 @@
     });
 
     ['pointerup', 'pointercancel', 'pointerleave', 'scroll'].forEach((evt) => {
-      grid.addEventListener(evt, cancel);
+      feed.addEventListener(evt, cancel);
     });
 
-    // Гасим обычный клик, если он был продолжением долгого нажатия
-    grid.addEventListener('click', (e) => {
+    feed.addEventListener('click', (e) => {
       if (!longPressed) return;
       longPressed = false;
       e.stopPropagation();
@@ -387,7 +568,8 @@
     }, true);
   }
 
-  /* ---------------- Tagbar ---------------- */  function bindTagbar() {
+  /* ---------------- Tagbar ---------------- */
+  function bindTagbar() {
     if (!tagbarTrigger) return;
 
     tagbarTrigger.addEventListener('click', (e) => {
@@ -396,7 +578,6 @@
       else openTagbar();
     });
 
-    // Клик по chip внутри меню
     if (tagbarMenu) {
       tagbarMenu.addEventListener('click', (e) => {
         const chip = e.target.closest('.tag-chip');
@@ -409,7 +590,6 @@
       });
     }
 
-    // Клик вне tagbar — закрывает меню
     document.addEventListener('click', (e) => {
       if (!tagbar) return;
       if (!tagbar.contains(e.target)) {
@@ -441,16 +621,13 @@
       (p.tags || []).forEach((t) => tagSet.add(t));
     });
 
-    const html = [`<button class="tag-chip${activeTag === 'all' ? ' is-active' : ''}" data-tag="all" type="button">Все</button>`];
+    const html = ['<button class="tag-chip' + (activeTag === 'all' ? ' is-active' : '') + '" data-tag="all" type="button">Все</button>'];
     Array.from(tagSet).sort().forEach((t) => {
       const active = t === activeTag ? ' is-active' : '';
-      html.push(
-        `<button class="tag-chip${active}" data-tag="${escapeHtml(t)}" type="button">${escapeHtml(t)}</button>`
-      );
+      html.push('<button class="tag-chip' + active + '" data-tag="' + escapeHtml(t) + '" type="button">' + escapeHtml(t) + '</button>');
     });
     tagbarInner.innerHTML = html.join('');
 
-    // Если активный тег пропал (тегов нет в проектах) — сбрасываем
     if (activeTag !== 'all' && !tagSet.has(activeTag)) {
       activeTag = 'all';
     }
@@ -460,76 +637,96 @@
   function updateTagbarUI() {
     if (!tagbarTrigger) return;
 
-    // Обновляем активный chip
     if (tagbarInner) {
       tagbarInner.querySelectorAll('.tag-chip').forEach((c) => {
         c.classList.toggle('is-active', c.dataset.tag === activeTag);
       });
     }
-
-    // Обновляем подпись на триггере
     if (tagbarLabel) {
       tagbarLabel.textContent = activeTag === 'all' ? 'Категории' : activeTag;
     }
-
-    // Подсветка кнопки, когда фильтр активен
     tagbarTrigger.classList.toggle('has-filter', activeTag !== 'all');
   }
 
-  /* ---------------- Переключение раздела ---------------- */
-  function setView(view) {
+  /* ---------------- ереключение раздела ---------------- */
+  function setView(view, opts) {
+    opts = opts || {};
+    if (!VIEW_META[view]) view = 'home';
+    const changed = view !== activeView;
     activeView = view;
-    const isSkins = view === 'skins';
 
-    document.body.classList.toggle('mode-skins', isSkins);
+    document.body.dataset.view = view;
 
-    $$('.hub-nav__btn').forEach((b) => {
-      b.classList.toggle('is-active', b.dataset.view === view);
-    });
+    const meta = VIEW_META[view];
+    if (heroTitle) heroTitle.innerHTML = meta.title;
+    if (heroSubtitle) heroSubtitle.textContent = meta.sub;
 
-    if (isSkins) {
-      if (!modal.hidden) closeProjectModal({ updateHash: false });
-      closeTagbar();
-      if (searchInp) {
-        searchInp.placeholder = 'Поиск по скинам…';
-        searchInp.value = '';
-        query = '';
-      }
-      renderSkins();
-    } else {
-      if (!skinModal.hidden) closeSkinModal({ updateHash: false });
-      disposeAllSkinViewers();
-      if (searchInp) searchInp.placeholder = 'Поиск…';
-      render();
+    const tagsVisible = view === 'home' || view === 'games' || view === 'favorites';
+    if (tagbar) tagbar.hidden = !tagsVisible;
+    if (!tagsVisible && isTagbarOpen()) closeTagbar();
+
+    if (searchInp) {
+      searchInp.placeholder = view === 'skins' ? 'Поиск по скинам…' : 'Поиск…';
+    }
+
+    if (!modal.hidden) closeProjectModal({ updateHash: false });
+    if (skinModal && !skinModal.hidden) closeSkinModal({ updateHash: false });
+
+    updateViewButtons();
+    render();
+    window.scrollTo({ top: 0, behavior: changed ? 'smooth' : 'auto' });
+
+    if (opts.updateHash !== false) {
+      try { history.replaceState(null, '', '#view=' + view); } catch (e) {}
     }
   }
 
   /* ---------------- Hash ---------------- */
-  function bindHashChange() {
-    window.addEventListener('hashchange', () => {
-      const mp = location.hash.match(/^#project=(.+)$/);
-      if (mp && allProjects.length) {
-        if (activeView === 'skins') setView('all');
-        const proj = allProjects.find((p) => p.id === mp[1]);
-        if (proj) {
-          revealProject(proj);
-          openProjectModal(proj, { updateHash: false });
-        }
+  function handleRoute() {
+    const hash = location.hash || '';
+    let m;
+
+    m = hash.match(/^#project=(.+)$/);
+    if (m && allProjects.length) {
+      const proj = allProjects.find((p) => p.id === m[1]);
+      if (proj) {
+        if (!viewHasProject(proj)) setView(isGame(proj) ? 'games' : 'other', { updateHash: false });
+        revealProject(proj);
+        openProjectModal(proj, { updateHash: false });
         return;
       }
-      const ms = location.hash.match(/^#skin=(.+)$/);
-      if (ms && allSkins.length) {
-        if (activeView !== 'skins') setView('skins');
-        const skin = allSkins.find((s) => s.id === ms[1]);
-        if (skin) openSkinModal(skin, { updateHash: false });
+    }
+
+    m = hash.match(/^#skin=(.+)$/);
+    if (m && allSkins.length) {
+      const skin = allSkins.find((s) => s.id === m[1]);
+      if (skin) {
+        if (activeView !== 'skins') setView('skins', { updateHash: false });
+        openSkinModal(skin, { updateHash: false });
         return;
       }
-      if (!modal.hidden) closeProjectModal({ updateHash: false });
-      if (skinModal && !skinModal.hidden) closeSkinModal({ updateHash: false });
-    });
+    }
+
+    m = hash.match(/^#view=([a-z]+)$/);
+    if (m && VIEW_META[m[1]]) {
+      if (m[1] !== activeView) setView(m[1], { updateHash: false });
+      return;
+    }
   }
 
-  /* ---------------- Загрузка projects.json ---------------- */
+  function viewHasProject(proj) {
+    if (activeView === 'home') return true;
+    if (activeView === 'games') return isGame(proj);
+    if (activeView === 'other') return !isGame(proj);
+    if (activeView === 'favorites') return favorites.has(proj.id);
+    return false;
+  }
+
+  function bindHashChange() {
+    window.addEventListener('hashchange', handleRoute);
+  }
+
+  /* ---------------- агрузка projects.json ---------------- */
   async function fetchProjects() {
     try {
       const res = await fetch('projects.json', { cache: 'no-store' });
@@ -538,30 +735,24 @@
       if (!data || !Array.isArray(data.projects)) throw new Error('bad schema');
 
       allProjects = data.projects
-        .filter((p) => p && p.id && p.name && p.path)
+        .filter((p) => p && p.id && p.name && (p.path || p.links))
         .sort((a, b) => (b.added || '').localeCompare(a.added || ''));
 
+      projectsReady = true;
       loadErr.hidden = true;
       buildTagBar();
       updateStats();
       render();
-
-      const m = location.hash.match(/^#project=(.+)$/);
-      if (m) {
-        const proj = allProjects.find((p) => p.id === m[1]);
-        if (proj) {
-          revealProject(proj);
-          openProjectModal(proj, { updateHash: false });
-        }
-      }
+      handleRoute();
     } catch (err) {
       console.error('Failed to load projects.json:', err);
+      projectsReady = true;
       loadErr.hidden = false;
-      grid.innerHTML = '';
+      if (feed) feed.innerHTML = '';
     }
   }
 
-  /* ---------------- Загрузка skins.json ---------------- */
+  /* ---------------- агрузка skins.json ---------------- */
   async function loadSkins() {
     try {
       const res = await fetch('skins.json', { cache: 'no-store' });
@@ -570,116 +761,254 @@
       if (!data || !Array.isArray(data.skins)) throw new Error('bad schema');
 
       allSkins = data.skins.filter((s) => s && s.id && s.name && s.file);
-      updateSkinStats();
-      if (activeView === 'skins') renderSkins();
-
-      const ms = location.hash.match(/^#skin=(.+)$/);
-      if (ms) {
-        const skin = allSkins.find((s) => s.id === ms[1]);
-        if (skin) {
-          setView('skins');
-          openSkinModal(skin, { updateHash: false });
-        }
-      }
+      updateStats();
+      render();
+      handleRoute();
     } catch (e) {
       console.warn('skins.json not loaded:', e);
       allSkins = [];
-      updateSkinStats();
-      if (activeView === 'skins') renderSkins();
+      updateStats();
+      render();
     }
   }
 
   /* ---------------- Статистика ---------------- */
   function updateStats() {
-    statTotal.textContent = allProjects.filter((p) => !p.hidden || isRevealed(p)).length;
-    statFav.textContent = favorites.size;
-  }
-  function updateSkinStats() {
-    if (skinTotal) skinTotal.textContent = allSkins.length;
+    const visibleProjects = allProjects.filter((p) => !p.hidden || isRevealed(p));
+    if (statTotal) statTotal.textContent = visibleProjects.length;
+    if (statSkins) statSkins.textContent = allSkins.length;
+    if (statFav) statFav.textContent = favorites.size;
+
+    let totalMs = 0;
+    Object.keys(stats).forEach((k) => {
+      totalMs += (stats[k] && stats[k].ms) || 0;
+    });
+    if (statTime) statTime.textContent = formatPlaytimeShort(totalMs);
   }
 
-  /* ---------------- Фильтрация ---------------- */
+  /* ---------------- ильтрация ---------------- */
+  function matchesProject(p, q) {
+    const hay = [
+      p.name, p.desc || '', p.description || '',
+      (p.tags || []).join(' '), kindOf(p)
+    ].join(' ').toLowerCase();
+    return hay.indexOf(q) !== -1;
+  }
+
   function getVisibleProjects() {
     return allProjects.filter((p) => {
-      // Скрытые карточки видны только по прямой ссылке #project=<id>
       if (p.hidden && !isRevealed(p)) return false;
+      if (activeView === 'skins') return false;
 
+      const game = isGame(p);
+      if (activeView === 'games' && !game) return false;
+      if (activeView === 'other' && game) return false;
       if (activeView === 'favorites' && !favorites.has(p.id)) return false;
-      if (activeView === 'recent' && !recent.includes(p.id)) return false;
 
-      if (activeTag !== 'all') {
-        const tags = p.tags || [];
-        if (!tags.includes(activeTag)) return false;
-      }
+      if (activeTag !== 'all' && !(p.tags || []).includes(activeTag)) return false;
+      if (query && !matchesProject(p, query)) return false;
+      return true;
+    }).sort((a, b) => (b.added || '').localeCompare(a.added || ''));
+  }
 
+  function getVisibleSkins() {
+    if (activeView === 'games' || activeView === 'other') return [];
+    return allSkins.filter((s) => {
+      if (activeView === 'favorites' && !favorites.has(SKIN_FAV + s.id)) return false;
       if (query) {
-        const hay = [
-          p.name, p.desc || '', p.description || '',
-          (p.tags || []).join(' '),
-        ].join(' ').toLowerCase();
-        if (!hay.includes(query)) return false;
+        const hay = [s.name, s.description || '', s.author || ''].join(' ').toLowerCase();
+        if (hay.indexOf(query) === -1) return false;
       }
       return true;
-    }).sort((a, b) => {
-      if (activeView === 'recent') {
-        return recent.indexOf(a.id) - recent.indexOf(b.id);
-      }
-      return (b.added || '').localeCompare(a.added || '');
     });
   }
 
-  /* ---------------- Рендер проектов ---------------- */
-  function render() {
-    if (!grid) return;
-    const list = getVisibleProjects();
+  /* ---------------- ендер ---------------- */
+  function interleave(projectsHtml, skinsHtml, ratio) {
+    if (!skinsHtml.length) return projectsHtml.slice();
+    if (!projectsHtml.length) return skinsHtml.slice();
 
-    if (list.length === 0) {
-      grid.innerHTML = '';
-      emptyEl.hidden = false;
-      if (activeView === 'favorites') {
-        emptyText.textContent = 'Ты ещё не добавил ни одного проекта в избранное. Нажми на ★ на карточке.';
-      } else if (activeView === 'recent') {
-        emptyText.textContent = 'Здесь появятся проекты, которые ты запускал.';
-      } else if (query) {
-        emptyText.textContent = `По запросу "${query}" ничего не нашлось.`;
-      } else if (activeTag !== 'all') {
-        emptyText.textContent = `Проектов в категории "${activeTag}" пока нет.`;
-      } else {
-        emptyText.textContent = 'Пока нет ни одного проекта.';
+    const out = [];
+    let pi = 0;
+    let si = 0;
+    while (pi < projectsHtml.length || si < skinsHtml.length) {
+      for (let k = 0; k < ratio && pi < projectsHtml.length; k++) {
+        out.push(projectsHtml[pi++]);
       }
+      if (si < skinsHtml.length) out.push(skinsHtml[si++]);
+      if (pi >= projectsHtml.length) {
+        while (si < skinsHtml.length) out.push(skinsHtml[si++]);
+      }
+    }
+    return out;
+  }
+
+  /* Секция скинов на главной: всегда под играми, на всю ширину ленты */
+  function skinsSectionHtml(skinHtml, count) {
+    return '<section class="feed__section">' +
+      '<div class="feed__section-head">' +
+        '<span class="feed__section-title">Скины</span>' +
+        '<span class="feed__section-count">' + count + '</span>' +
+        '<span class="feed__section-line"></span>' +
+      '</div>' +
+      '<div class="skins-row">' + skinHtml.join('') + '</div>' +
+      '</section>';
+  }
+
+  /* Скины идут под играми карточками той же ширины, что и игры.
+     Ряд центрируется (justify-content: center): три скина под четырьмя
+     играми получают равные отступы слева и справа вместо одного
+     пустого слота в конце. Ширину берём у живой карточки игры:
+     сетка адаптивная. */
+  function measureSkinsRow() {
+    if (!feed) return;
+    const row = feed.querySelector('.skins-row');
+    if (!row) return;
+
+    const count = row.children.length;
+    if (!count) return;
+
+    const card = feed.querySelector('.card');
+    if (card) {
+      /* есть ряд игр — берём ширину его карточки */
+      /* floor, а не round: иначе дробная ширина округляется вверх и ряд ломается */
+      const cardW = Math.floor(card.getBoundingClientRect().width);
+      if (cardW) row.style.setProperty('--skin-w', cardW + 'px');
       return;
     }
 
-    emptyEl.hidden = true;
-    grid.innerHTML = list.map((p) => cardHtml(p)).join('');
+    /* игр в выдаче нет (например поиск нашёл только скины) —
+       берём ширину колонки сетки, чтобы карточки не расползались на всю ширину */
+    const feedStyle = window.getComputedStyle(feed);
+    const cols = (feedStyle.gridTemplateColumns || '').trim().split(/\s+/).filter(Boolean).length || 1;
+    const gap = parseFloat(feedStyle.columnGap) || 24;
+    const rowW = row.clientWidth;
+    if (!rowW) return;
+    row.style.setProperty('--skin-w', Math.floor((rowW - gap * (cols - 1)) / cols) + 'px');
+  }
+
+  function emptyHtml() {
+    let icon = '◌';
+    let title = 'Ничего не найдено';
+    let text = 'Попробуй другой запрос или сними фильтр.';
+
+    if (activeView === 'favorites') {
+      icon = '★';
+      title = 'В избранном пусто';
+      text = 'Нажми ★ на карточке игры или скина — и они появятся здесь.';
+    } else if (activeView === 'other') {
+      icon = '✦';
+      title = 'Другие проекты — скоро';
+      text = 'Здесь появятся сервер, сайты и чужие работы. Раздел пока в разработке.';
+    } else if (query) {
+      text = 'По запросу «' + escapeHtml(query) + '» ничего не нашлось.';
+    } else if (activeTag !== 'all') {
+      text = ' В категории «' + escapeHtml(activeTag) + '» пока пусто.';
+    } else if (activeView === 'skins') {
+      icon = '🎨';
+      title = 'Пока нет скинов';
+      text = 'Добавь PNG в папку skins/ и запиши его в skins.json.';
+    } else if (activeView === 'games') {
+      title = 'Пока нет игр';
+      text = 'Добавь игру в projects.json — карточка появится тут.';    } else if (activeView === 'home') {
+      title = 'Пока здесь пусто';
+      text = 'Добавь проект в projects.json или скин в skins.json — они появятся на главной.';
+    }
+
+    return '<div class="empty feed__empty">' +
+      '<div class="empty__icon">' + icon + '</div>' +
+      '<div class="empty__title">' + title + '</div>' +
+      '<div class="empty__text">' + text + '</div>' +
+      '</div>';
+  }
+
+  function render() {
+    if (!feed) return;
+
+    if (!projectsReady) {
+      feed.innerHTML = '<div class="feed__loading">Загрузка коллекции…</div>';
+      return;
+    }
+
+    const projects = (activeView === 'skins') ? [] : getVisibleProjects();
+    const skins = (activeView === 'home' || activeView === 'skins' || activeView === 'favorites')
+      ? getVisibleSkins()
+      : [];
+
+    const projectHtml = projects.map(cardHtml);
+    const skinHtml = skins.map(skinCardHtml);
+
+    let items;
+    if (activeView === 'home') {
+      items = projectHtml.slice();
+      if (skinHtml.length) items.push(skinsSectionHtml(skinHtml, skins.length));
+    } else if (activeView === 'favorites') items = interleave(projectHtml, skinHtml, 1);
+    else if (activeView === 'skins') items = skinHtml;
+    else items = projectHtml;
+
+    disposeAllSkinViewers();
+
+    if (!items.length) {
+      feed.innerHTML = emptyHtml();
+      return;
+    }
+
+    feed.innerHTML = items.join('');
+    measureSkinsRow();
+    if (skins.length) observeSkinCards();
+  }
+
+  function playStatsHtml(p) {
+    if (!isGame(p)) return '';
+    const st = statsFor(p.id);
+
+    if (!st.launches && !st.ms) {
+      return '<div class="card__stats"><span class="card__stat is-empty">вы ещё не запускали</span></div>';
+    }
+
+    const launchTxt = 'вы запускали ' + st.launches + ' ' + plural(st.launches, 'раз', 'раза', 'раз');
+    const timeTxt = st.ms < 60000
+      ? 'провели меньше минуты'
+      : 'провели ' + formatPlaytime(st.ms);
+
+    return '<div class="card__stats">' +
+      '<span class="card__stat">' +
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>' +
+        escapeHtml(launchTxt) +
+      '</span>' +
+      '<span class="card__stat">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>' +
+        escapeHtml(timeTxt) +
+      '</span>' +
+      '</div>';
   }
 
   function cardHtml(p) {
     const color = normalizeColor(p.color);
     const isFav = favorites.has(p.id);
-    const tags = (p.tags || []).map((t) => `<span class="card__tag">${escapeHtml(t)}</span>`).join('');
+    const tags = (p.tags || []).map((t) => '<span class="card__tag">' + escapeHtml(t) + '</span>').join('');
     const desc = escapeHtml(p.desc || p.description || '');
     const secret = p.hidden ? ' card--secret' : '';
+    const launchLabel = isGame(p) ? 'Запустить' : 'Открыть';
 
-    return `
-      <article class="card card--${color}${secret}" data-id="${escapeHtml(p.id)}">
-        <button class="card__fav ${isFav ? 'is-fav' : ''}" data-id="${escapeHtml(p.id)}"
-                aria-label="${isFav ? 'Убрать из избранного' : 'В избранное'}">
-          ${isFav ? '★' : '☆'}
-        </button>
-        <div class="card__icon">${pickIconHtml(p)}</div>
-        <h2 class="card__name">${escapeHtml(p.name)}</h2>
-        <p class="card__desc">${desc}</p>
-        <div class="card__tags">${tags}</div>
-        <button class="card__launch" data-id="${escapeHtml(p.id)}">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
-          Запустить
-        </button>
-      </article>
-    `;
+    return '\n      <article class="card card--' + color + secret + '" data-id="' + escapeHtml(p.id) + '">\n' +
+      '        <button class="card__fav ' + (isFav ? 'is-fav' : '') + '" data-fav-project="' + escapeHtml(p.id) + '"\n' +
+      '                aria-label="' + (isFav ? 'Убрать из избранного' : 'В избранное') + '">\n' +
+      '          ' + (isFav ? '★' : '☆') + '\n' +
+      '        </button>\n' +
+      '        <div class="card__icon">' + pickIconHtml(p) + '</div>\n' +
+      '        <h2 class="card__name">' + escapeHtml(p.name) + '</h2>\n' +
+      '        <p class="card__desc">' + desc + '</p>\n' +
+      '        <div class="card__tags">' + tags + '</div>\n' +
+      playStatsHtml(p) +
+      '        <button class="card__launch" data-id="' + escapeHtml(p.id) + '">\n' +
+      '          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>\n' +
+      '          ' + launchLabel + '\n' +
+      '        </button>\n' +
+      '      </article>\n    ';
   }
 
-  /* ---------------- Избранное ---------------- */
+  /* ---------------- збранное ---------------- */
   function toggleFavorite(id) {
     if (favorites.has(id)) {
       favorites.delete(id);
@@ -693,15 +1022,21 @@
     render();
   }
 
-  /* ---------------- Недавние ---------------- */
-  function markRecent(id) {
-    recent = recent.filter((x) => x !== id);
-    recent.unshift(id);
-    if (recent.length > RECENT_MAX) recent = recent.slice(0, RECENT_MAX);
-    saveArray(STORAGE_RECENT, recent);
+  function toggleSkinFavorite(id) {
+    const key = SKIN_FAV + id;
+    if (favorites.has(key)) {
+      favorites.delete(key);
+      toast('Скин убран из избранного');
+    } else {
+      favorites.add(key);
+      toast('Скин в избранном ★');
+    }
+    saveSet(STORAGE_FAV, favorites);
+    updateStats();
+    render();
   }
 
-  /* ---------------- Модалка проекта ---------------- */
+  /* ---------------- одалка проекта ---------------- */
   async function openProjectModal(proj, opts) {
     opts = opts || {};
     if (!proj) return;
@@ -711,7 +1046,16 @@
     modalTitle.textContent = proj.name;
     modal.hidden = false;
     document.body.style.overflow = 'hidden';
-    markRecent(proj.id);
+
+    recordLaunch(proj.id);
+    startPlaySession(proj.id);
+    if (isGame(proj)) {
+      const card = feed.querySelector('.card[data-id="' + proj.id.replace(/"/g, '\\"') + '"]');
+      if (card) {
+        const statsBox = card.querySelector('.card__stats');
+        if (statsBox) statsBox.outerHTML = playStatsHtml(proj);
+      }
+    }
 
     const version = await getProjectVersion(proj);
     if (modal.hidden || openProject !== proj) return;
@@ -731,101 +1075,84 @@
     modalFrame.src = 'about:blank';
     openProject = null;
     document.body.style.overflow = '';
+    stopPlaySession();
+    render();
 
     if (opts.updateHash !== false) {
-      try {
-        const url = location.pathname + location.search;
-        history.replaceState(null, '', url);
-      } catch (e) {}
+      try { history.replaceState(null, '', '#view=' + activeView); } catch (e) {}
     }
   }
 
-  /* ---------------- Рендер скинов ---------------- */
-  function renderSkins() {
-    if (!skinsGrid) return;
-
-    if (allSkins.length === 0) {
-      skinsGrid.innerHTML = '';
-      skinsGrid.hidden = true;
-      if (skinsEmptyEl) skinsEmptyEl.hidden = false;
-      return;
-    }
-
-    if (skinsEmptyEl) skinsEmptyEl.hidden = true;
-    skinsGrid.hidden = false;
-    skinsGrid.innerHTML = allSkins.map((s) => skinCardHtml(s)).join('');
-    observeSkinCards();
-  }
-
+  /* ---------------- арточка скина ---------------- */
   function skinCardHtml(s) {
     const safe = escapeHtml;
-    const desc = s.description ? `<p class="skin-card__desc">${safe(s.description)}</p>` : '';
-    const skinLink = s.skinLink ? `
-      <a href="${safe(s.skinLink)}" target="_blank" rel="noopener" class="skin-link"
-         title="Открыть скин на ely.by">
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-             stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M15 3h6v6"></path>
-          <path d="M10 14 21 3"></path>
-          <path d="M21 14v7H3V3h7"></path>
-        </svg>
-        ely.by
-      </a>` : '';
-    const authorLink = (s.author && s.authorLink) ? `
-      <a href="${safe(s.authorLink)}" target="_blank" rel="noopener" class="skin-link"
-         title="Профиль автора на ely.by">
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-             stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="8" r="4"></circle>
-          <path d="M20 21a8 8 0 1 0-16 0"></path>
-        </svg>
-        ${safe(s.author)}
-      </a>` : '';
+    const isFav = favorites.has(SKIN_FAV + s.id);
+    const desc = s.description ? '<p class="skin-card__desc">' + safe(s.description) + '</p>' : '';
+    const skinLink = s.skinLink ? ('\n      <a href="' + safe(s.skinLink) + '" target="_blank" rel="noopener" class="skin-link"\n' +
+      '         title="Открыть скин на ely.by">\n' +
+      '        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor"\n' +
+      '             stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">\n' +
+      '          <path d="M15 3h6v6"></path>\n' +
+      '          <path d="M10 14 21 3"></path>\n' +
+      '          <path d="M21 14v7H3V3h7"></path>\n' +
+      '        </svg>\n' +
+      '        ely.by\n' +
+      '      </a>') : '';
+    const authorLink = (s.author && s.authorLink) ? ('\n      <a href="' + safe(s.authorLink) + '" target="_blank" rel="noopener" class="skin-link"\n' +
+      '         title="Профиль автора на ely.by">\n' +
+      '        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor"\n' +
+      '             stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">\n' +
+      '          <circle cx="12" cy="8" r="4"></circle>\n' +
+      '          <path d="M20 21a8 8 0 1 0-16 0"></path>\n' +
+      '        </svg>\n' +
+      '        ' + safe(s.author) + '\n' +
+      '      </a>') : '';
 
-    return `
-      <article class="skin-card" data-id="${safe(s.id)}">
-        <div class="skin-card__preview">
-          <div class="skin-card__loading">Загрузка…</div>
-          <canvas data-skin-id="${safe(s.id)}" width="180" height="260"></canvas>
-        </div>
-        <div class="skin-card__body">
-          <h2 class="skin-card__name">${safe(s.name)}</h2>
-          ${desc}
-          <div class="skin-card__links">${skinLink}${authorLink}</div>
-          <div class="skin-card__actions">
-            <button class="btn" data-skin-action="download" data-id="${safe(s.id)}" type="button">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                   stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                <polyline points="7 10 12 15 17 10"></polyline>
-                <line x1="12" y1="15" x2="12" y2="3"></line>
-              </svg>
-              Скачать
-            </button>
-            <button class="btn btn--primary" data-skin-action="view" data-id="${safe(s.id)}" type="button">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                   stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z"></path>
-                <circle cx="12" cy="12" r="3"></circle>
-              </svg>
-              3D
-            </button>
-          </div>
-        </div>
-      </article>
-    `;
+    return '\n      <article class="skin-card" data-id="' + safe(s.id) + '">\n' +
+      '        <button class="card__fav skin-card__fav ' + (isFav ? 'is-fav' : '') + '" data-fav-skin="' + safe(s.id) + '"\n' +
+      '                aria-label="' + (isFav ? 'Убрать скин из избранного' : 'Скин в избранное') + '">\n' +
+      '          ' + (isFav ? '★' : '☆') + '\n' +
+      '        </button>\n' +
+      '        <div class="skin-card__preview">\n' +
+      '          <div class="skin-card__loading">Загрузка…</div>\n' +
+      '          <canvas data-skin-id="' + safe(s.id) + '" width="180" height="260"></canvas>\n' +
+      '        </div>\n' +
+      '        <div class="skin-card__body">\n' +
+      '          <h2 class="skin-card__name">' + safe(s.name) + '</h2>\n' +
+      '          ' + desc + '\n' +
+      '          <div class="skin-card__links">' + skinLink + authorLink + '</div>\n' +
+      '          <div class="skin-card__actions">\n' +
+      '            <button class="btn" data-skin-action="download" data-id="' + safe(s.id) + '" type="button">\n' +
+      '              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"\n' +
+      '                   stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">\n' +
+      '                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>\n' +
+      '                <polyline points="7 10 12 15 17 10"></polyline>\n' +
+      '                <line x1="12" y1="15" x2="12" y2="3"></line>\n' +
+      '              </svg>\n' +
+      '              Скачать\n' +
+      '            </button>\n' +
+      '            <button class="btn btn--primary" data-skin-action="view" data-id="' + safe(s.id) + '" type="button">\n' +
+      '              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"\n' +
+      '                   stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">\n' +
+      '                <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z"></path>\n' +
+      '                <circle cx="12" cy="12" r="3"></circle>\n' +
+      '              </svg>\n' +
+      '              3D\n' +
+      '            </button>\n' +
+      '          </div>\n' +
+      '        </div>\n' +
+      '      </article>\n    ';
   }
 
   /* ---------------- 3D-превью скинов ---------------- */
   function observeSkinCards() {
+    if (!feed) return;
+
     if (!('IntersectionObserver' in window)) {
-      if (skinsGrid) {
-        skinsGrid.querySelectorAll('canvas[data-skin-id]').forEach((c) => {
-          const id = c.dataset.skinId;
-          const skin = allSkins.find((s) => s.id === id);
-          if (skin) initSkinViewer(c, skin);
-        });
-      }
+      feed.querySelectorAll('canvas[data-skin-id]').forEach((c) => {
+        const skin = allSkins.find((s) => s.id === c.dataset.skinId);
+        if (skin) initSkinViewer(c, skin);
+      });
       return;
     }
 
@@ -834,14 +1161,13 @@
       entries.forEach((entry) => {
         if (!entry.isIntersecting) return;
         const c = entry.target;
-        const id = c.dataset.skinId;
-        const skin = allSkins.find((s) => s.id === id);
+        const skin = allSkins.find((s) => s.id === c.dataset.skinId);
         if (skin) initSkinViewer(c, skin);
         skinObserver.unobserve(c);
       });
     }, { rootMargin: '200px' });
 
-    skinsGrid.querySelectorAll('canvas[data-skin-id]').forEach((c) => {
+    feed.querySelectorAll('canvas[data-skin-id]').forEach((c) => {
       skinObserver.observe(c);
     });
   }
@@ -913,7 +1239,7 @@
     skinViewers.clear();
   }
 
-  /* ---------------- Модалка скина ---------------- */
+  /* ---------------- одалка скина ---------------- */
   async function openSkinModal(skin, opts) {
     opts = opts || {};
     if (!skin) return;
@@ -922,15 +1248,15 @@
     skinModalTitle.textContent = skin.name;
 
     let infoHtml = '';
-    if (skin.description) infoHtml += `<p>${escapeHtml(skin.description)}</p>`;
+    if (skin.description) infoHtml += '<p>' + escapeHtml(skin.description) + '</p>';
     const links = [];
     if (skin.skinLink) {
-      links.push(`<a href="${escapeHtml(skin.skinLink)}" target="_blank" rel="noopener">Скин на ely.by →</a>`);
+      links.push('<a href="' + escapeHtml(skin.skinLink) + '" target="_blank" rel="noopener">Скин на ely.by →</a>');
     }
     if (skin.author && skin.authorLink) {
-      links.push(`<a href="${escapeHtml(skin.authorLink)}" target="_blank" rel="noopener">Автор: ${escapeHtml(skin.author)} →</a>`);
+      links.push('<a href="' + escapeHtml(skin.authorLink) + '" target="_blank" rel="noopener">Автор: ' + escapeHtml(skin.author) + ' →</a>');
     }
-    if (links.length) infoHtml += `<div class="skin-modal__links">${links.join('')}</div>`;
+    if (links.length) infoHtml += '<div class="skin-modal__links">' + links.join('') + '</div>';
     skinModalInfo.innerHTML = infoHtml;
 
     skinModal.hidden = false;
@@ -1025,10 +1351,7 @@
     openSkin = null;
 
     if (opts.updateHash !== false) {
-      try {
-        const url = location.pathname + location.search;
-        history.replaceState(null, '', url);
-      } catch (e) {}
+      try { history.replaceState(null, '', '#view=' + activeView); } catch (e) {}
     }
   }
 
@@ -1185,7 +1508,7 @@
 
   /* Символы барабанов берутся из projects.json — новый проект попадает в слоты сам */
   function slotCandidates() {
-    return allProjects.filter((p) => !p.hidden);
+    return allProjects.filter((p) => !p.hidden && isGame(p));
   }
 
   function slotIconHtml(proj) {
@@ -1297,66 +1620,96 @@
     }, 900);
   }
 
-  /* ---------- Ручка ---------- */
+  /* ---------- Ручка ----------
+     Кадры 1–6: ручка уходит по дуге вниз-вправо до упора, затем пружина
+     возвращает её наверх с перелётом. Угол живёт в CSS-переменной --lever-angle. */
+  const LEVER_MAX_ANGLE = 145;   // градусов: полный ход до упора
+  const LEVER_FULL_PX  = 96;     // сколько пикселей тянуть мышкой до полного хода
+  const LEVER_TRIGGER  = 0.4;    // доля хода, после которой бросок засчитан
+
+  function leverEl() { return slotsEl && slotsEl.querySelector('.lever'); }
+  function machineEl() { return slotsEl && slotsEl.querySelector('.slots__machine'); }
+
+  function setLeverAngle(deg) {
+    const lever = leverEl();
+    if (!lever) return;
+    const a = Math.max(0, Math.min(LEVER_MAX_ANGLE, deg));
+    lever.style.setProperty('--lever-angle', a + 'deg');
+  }
+
   function pullLever(pulled) {
-    if (!slotsEl) return;
-    const machine = slotsEl.querySelector('.slots__machine');
-    if (machine) machine.classList.toggle('is-pulled', !!pulled);
-    const arm = slotsEl.querySelector('.lever__arm');
-    if (arm) arm.style.transform = '';
+    const machine = machineEl();
+    if (!machine) return;
+    if (pulled) {
+      machine.classList.remove('is-returning');
+      machine.classList.add('is-pulled');
+      setLeverAngle(LEVER_MAX_ANGLE);
+    } else {
+      returnLever();
+    }
+  }
+
+  // Пружинный возврат: медленнее и с перелётом, поэтому отдельный тайминг
+  let leverReturnTimer = 0;
+  function returnLever() {
+    const machine = machineEl();
+    if (!machine) return;
+    clearTimeout(leverReturnTimer);
+    machine.classList.remove('is-pulled');
+    machine.classList.add('is-returning');
+    setLeverAngle(0);
+    leverReturnTimer = setTimeout(() => machine.classList.remove('is-returning'), 520);
   }
 
   function resetLever() {
-    if (!slotsEl) return;
-    const machine = slotsEl.querySelector('.slots__machine');
-    if (machine) {
-      machine.classList.remove('is-pulled', 'is-dragging');
-    }
-    const arm = slotsEl.querySelector('.lever__arm');
-    if (arm) arm.style.transform = '';
+    const machine = machineEl();
+    clearTimeout(leverReturnTimer);
+    leverReturnTimer = 0;
+    if (machine) machine.classList.remove('is-pulled', 'is-dragging', 'is-returning');
+    setLeverAngle(0);
   }
 
   function bindLever() {
     if (!slotsLever || !slotsEl) return;
     const arm = slotsEl.querySelector('.lever__arm');
-    const machine = slotsEl.querySelector('.slots__machine');
+    const machine = machineEl();
     if (!arm || !machine) return;
 
-    // Ручка ходит строго вниз по пазу: MAX_PULL px хода, порог — половина
-    const MAX_PULL = 52;
-    const TRIGGER_PULL = 26;
     let dragging = false;
     let startY = 0;
-    let pull = 0;
+    let pulled = 0;   // 0..1 — доля хода
 
-    const setPull = (value) => {
-      pull = Math.max(0, Math.min(MAX_PULL, value));
-      arm.style.transform = `translateY(${pull}px)`;
+    const applyPull = (ratio) => {
+      pulled = Math.max(0, Math.min(1, ratio));
+      setLeverAngle(pulled * LEVER_MAX_ANGLE);
     };
 
     slotsLever.addEventListener('pointerdown', (e) => {
       if (slotsBusy) return;
       e.preventDefault();
+      clearTimeout(leverReturnTimer);
       dragging = true;
       startY = e.clientY;
+      pulled = 0;
+      machine.classList.remove('is-pulled', 'is-returning');
       machine.classList.add('is-dragging');
-      setPull(0);
+      applyPull(0);
       try { slotsLever.setPointerCapture(e.pointerId); } catch (err) {}
     });
 
     slotsLever.addEventListener('pointermove', (e) => {
       if (!dragging) return;
-      setPull(e.clientY - startY);
+      applyPull((e.clientY - startY) / LEVER_FULL_PX);
     });
 
     const release = () => {
       if (!dragging) return;
       dragging = false;
       machine.classList.remove('is-dragging');
-      if (pull >= TRIGGER_PULL) {
+      if (pulled >= LEVER_TRIGGER) {
         spinSlots();
       } else {
-        setPull(0);
+        returnLever();
       }
     };
 
