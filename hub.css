@@ -1116,6 +1116,271 @@ body[data-view="skins"] .tagbar { display: none !important; }
   100% { transform: rotate(-3deg) scale(1); }
 }
 
+/* Список ссылок занимает всю ширину ленты — как карточки в «Играх» */
+body[data-view="other"] .feed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   «ДРУГИЕ ПРОЕКТЫ» — список длинных кнопок (пергамент + латунь)
+   Палитра: --parch-* фоны, --ink* текст, --brass/--gold акцент.
+   Переменные объявлены на .links, поэтому остальной хаб
+   остаётся в бруталистской теме.
+   ═══════════════════════════════════════════════════════════════════ */
+.links {
+  --parch-1: #241C14;
+  --parch-2: #1B1510;
+  --parch-3: #2E241A;
+  --parch-4: #423425;
+  --parch-5: #574632;
+  --bg-code: #14100C;
+
+  --parch-ink: #F4EBD3;
+  --parch-ink-soft: #EADFC2;
+  --parch-ink-faded: #DCCBA8;
+  --parch-ink-pale: #C9B58A;
+
+  --wax: #8B2020;
+  --wax-light: #A83030;
+  --brass: #A88A48;
+  --brass-light: #C9A860;
+  --gold: #C9A860;
+  --brass-dark: #6E5828;
+  --olive: #52682A;
+  --online: #52682A;
+  --amber: #B87320;
+
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  background: var(--parch-2);
+  border: 2px solid var(--parch-4);
+  box-shadow: 0 0 0 1px rgba(168, 138, 72, 0.12), 0 18px 40px rgba(0, 0, 0, 0.45);
+  border-radius: 3px;
+}
+
+/* Заголовок списка */
+.links__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.links__title {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  color: var(--gold);
+}
+.links__count {
+  flex-shrink: 0;
+  min-width: 20px;
+  padding: 1px 6px;
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--parch-ink-pale);
+  background: var(--parch-3);
+  border: 1px solid var(--parch-5);
+  border-radius: 2px;
+}
+.links__line {
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(to right, var(--parch-5), transparent);
+}
+
+/* Одна запись = одна длинная прямоугольная кнопка.
+   Сетка: [основная ссылка] [кнопки действий].
+   Новые проекты просто добавляют строки вниз — ширина не меняется. */
+.link-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: 0;
+  background: var(--parch-1);
+  border: 1px solid var(--parch-4);
+  border-radius: 3px;
+  overflow: hidden;
+  transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.link-row::before {
+  /* латунная полоска слева — маркер строки */
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--brass-dark);
+  transition: background 0.16s ease;
+}
+.link-row:hover {
+  background: var(--parch-3);
+  border-color: var(--brass-dark);
+  box-shadow: 0 0 0 1px rgba(201, 168, 96, 0.22), 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.link-row:hover::before { background: var(--gold); }
+.link-row:focus-within {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 2px rgba(201, 168, 96, 0.35);
+}
+
+/* Основная часть строки — ссылка на панель */
+.link-row__main {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+  padding: 13px 14px 13px 17px;
+  color: inherit;
+  text-decoration: none;
+}
+.link-row__main:focus-visible { outline: none; }
+
+.link-row__icon {
+  flex-shrink: 0;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  color: var(--gold);
+  background: var(--bg-code);
+  border: 1px solid var(--parch-5);
+  border-radius: 2px;
+}
+.link-row__icon svg { width: 24px; height: 24px; }
+.link-row__icon > span { font-size: 19px; line-height: 1; }
+
+.link-row__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.link-row__name {
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--parch-ink);
+  overflow-wrap: anywhere;
+}
+.link-row__meta {
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 11.5px;
+  color: var(--parch-ink-pale);
+  overflow-wrap: anywhere;
+}
+.link-row__label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--brass);
+}
+.link-row:hover .link-row__label { color: var(--brass-light); }
+
+/* Статус сервера — точка перед стрелкой */
+.link-row__status {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  letter-spacing: 0.02em;
+}
+.link-row__status.is-wait { color: var(--parch-ink-pale); }
+.link-row__status.is-online { color: var(--olive); text-shadow: 0 0 6px rgba(82, 104, 42, 0.7); }
+.link-row__status.is-offline { color: var(--wax-light); }
+.link-row__status.is-unknown { color: var(--parch-ink-pale); opacity: 0.75; }
+
+.link-row__arrow {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  color: var(--brass-dark);
+  transition: color 0.16s ease, transform 0.16s ease;
+}
+.link-row__arrow svg { width: 15px; height: 15px; }
+.link-row:hover .link-row__arrow {
+  color: var(--gold);
+  transform: translate(2px, -2px);
+}
+
+/* Кнопки действий справа: IP, Discord, предпросмотр */
+.link-row__acts {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 0 8px 0 0;
+  background: var(--parch-2);
+  border-left: 1px solid var(--parch-4);
+}
+.link-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 100%;
+  padding: 0 12px;
+  background: transparent;
+  color: var(--parch-ink-soft);
+  border: 1px solid transparent;
+  border-radius: 2px;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+.link-act + .link-act { border-left-color: var(--parch-4); }
+.link-act:hover {
+  background: var(--brass-dark);
+  color: var(--parch-ink);
+  border-color: var(--brass);
+}
+.link-act:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: -2px;
+}
+.link-act:active { background: var(--brass); }
+.link-act__icon {
+  display: grid;
+  place-items: center;
+  color: var(--brass-light);
+}
+.link-act:hover .link-act__icon { color: var(--gold); }
+.link-act__icon svg { width: 15px; height: 15px; }
+
+/* На узких экранах подписи кнопок уходят, остаются иконки */
+@media (max-width: 700px) {
+  .links { padding: 12px; gap: 10px; }
+  .link-row__main { padding: 11px 11px 11px 14px; gap: 10px; }
+  .link-row__icon { width: 36px; height: 36px; }
+  .link-row__icon svg { width: 20px; height: 20px; }
+  .link-row__name { font-size: 14px; }
+  .link-act { padding: 0 10px; }
+  .link-act__text { display: none; }
+  .link-row__arrow { display: none; }
+}
+
+@media (max-width: 440px) {
+  .link-row { grid-template-columns: minmax(0, 1fr); }
+  .link-row__acts {
+    justify-content: flex-end;
+    padding: 6px 8px;
+    background: var(--parch-2);
+    border-left: 0;
+    border-top: 1px solid var(--parch-4);
+  }
+  .link-act { height: 34px; }
+}
+
 /* Карточка-призрак */
 .card--secret {
   border-color: var(--c-red);
@@ -1574,6 +1839,8 @@ body.brutal .brand__mark { transform: rotate(-8deg); }
   .views__track { width: 100%; justify-content: flex-start; }
   .views__btn { font-size: 11.5px; padding: 8px 12px; }
   .feed { grid-template-columns: 1fr; --feed-gap: 18px; gap: var(--feed-gap); }
+  /* список ссылок тоже во всю ширину, как карточки */
+  body[data-view="other"] .feed { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 480px) {

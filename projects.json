@@ -49,6 +49,43 @@
       "added": "2026-11-29"
     },
     {
+      "id": "sovereignty",
+      "kind": "link",
+      "name": "Sovereignty",
+      "desc": "Minecraft-сервер о странах, экономике и войнах. Панель с картой мира, рейтингом стран, игроками и хрониками.",
+      "path": "https://llantern-workks.github.io/Sovereignty-panel/",
+      "url": "https://llantern-workks.github.io/Sovereignty-panel/",
+      "icon": "⚔",
+      "iconSvg": "g-sovereignty",
+      "color": "purple",
+      "accent": "#d9a441",
+      "tags": ["minecraft", "сервер", "панель"],
+      "copy": "sovereignty.millida.host",
+      "status": "mcsrvstat",
+      "actions": [
+        {
+          "type": "open",
+          "label": "Панель сервера",
+          "hint": "Карта, страны, игроки, хроники",
+          "url": "https://llantern-workks.github.io/Sovereignty-panel/",
+          "preview": true
+        },
+        {
+          "type": "copy",
+          "label": "Скопировать IP",
+          "hint": "sovereignty.millida.host",
+          "value": "sovereignty.millida.host"
+        },
+        {
+          "type": "open",
+          "label": "Discord",
+          "hint": "Чат и анонсы сервера",
+          "url": "https://discord.gg/DqmwdpBp3"
+        }
+      ],
+      "added": "2026-12-02"
+    },
+    {
       "id": "secret",
       "name": "Спасибо, что зашёл",
       "desc": "Этой карточки нет в обычной выдаче — ты видишь её только потому, что вбил #project=secret в адресную строку. Значит, ты читаешь код внимательнее, чем 99% гостей. Забери ✦ себе: слот-машина крутится по тройному клику на знаке в шапке, а брутализм — по Konami-коду.",

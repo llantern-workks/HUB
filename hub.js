@@ -82,7 +82,7 @@
     },
     other: {
       title: 'Другие<br>проекты',
-      sub: 'Сервер, сайты и чужие работы. Раздел скоро наполнится.'
+      sub: 'Сервер Sovereignty: панель, IP и Discord.'
     }
   };
   const VALID_VIEWS = Object.keys(VIEW_META);
@@ -219,6 +219,20 @@
   }
   function isGame(p) {
     return kindOf(p) === 'game';
+  }
+  /* карточка-ссылка: панель, Discord, IP — без iframe по умолчанию */
+  function isLink(p) {
+    return kindOf(p) === 'link';
+  }
+  function isExternal(url) {
+    return /^https?:\/\//i.test(String(url || ''));
+  }
+  function launchUrl(p) {
+    return p.url || p.path || '';
+  }
+  /* «preview» — открыть в модалке, иначе полный переход на сайт */
+  function hasPreview(p) {
+    return isLink(p) && (p.actions || []).some((a) => a && a.type === 'open' && a.preview);
   }
 
   function plural(n, one, few, many) {
@@ -406,8 +420,30 @@
 
     if (feed) {
       feed.addEventListener('click', (e) => {
-        // знанка карточки закрывает себя и не запускает проект
+        // знaцка карточки закрывает себя и не запускает проект
         if (e.target.closest('.card__json')) return;
+
+        /* копирование IP в колонке ссылок */
+        const copyBtn = e.target.closest('[data-copy]');
+        if (copyBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          copyText(copyBtn.dataset.copy);
+          return;
+        }
+
+        /* предпросмотр внешней панели в модалке */
+        const previewBtn = e.target.closest('[data-preview]');
+        if (previewBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          const col = previewBtn.closest('.link-row');
+          const proj = col ? allProjects.find((p) => p.id === col.dataset.id) : null;
+          const url = previewBtn.dataset.preview;
+          openProjectModal(proj || { id: 'preview', name: 'Предпросмотр', path: url },
+            { preview: true, url: url });
+          return;
+        }
 
         const projFav = e.target.closest('[data-fav-project]');
         if (projFav) {
@@ -443,6 +479,13 @@
         if (card && card.dataset.id) {
           const proj = allProjects.find((p) => p.id === card.dataset.id);
           if (proj) { openProjectModal(proj); return; }
+        }
+        /* клик по пустому месту строки — полный переход на панель */
+        const linkRow = e.target.closest('.link-row');
+        if (linkRow && linkRow.dataset.id) {
+          const proj = allProjects.find((p) => p.id === linkRow.dataset.id);
+          if (proj) openProjectModal(proj);
+          return;
         }
         const skinCard = e.target.closest('.skin-card');
         if (skinCard && skinCard.dataset.id) {
@@ -692,7 +735,9 @@
       if (proj) {
         if (!viewHasProject(proj)) setView(isGame(proj) ? 'games' : 'other', { updateHash: false });
         revealProject(proj);
-        openProjectModal(proj, { updateHash: false });
+        /* ссылку по прямому хэшу не открываем сами: window.open из загрузки
+           страницы браузер всё равно заблокирует как popup */
+        if (!isLink(proj)) openProjectModal(proj, { updateHash: false });
         return;
       }
     }
@@ -774,7 +819,8 @@
 
   /* ---------------- Статистика ---------------- */
   function updateStats() {
-    const visibleProjects = allProjects.filter((p) => !p.hidden || isRevealed(p));
+    /* счётчик «проектов» считает только игры: ссылки на сервер — не проект хаба */
+    const visibleProjects = allProjects.filter((p) => (!p.hidden || isRevealed(p)) && !isLink(p));
     if (statTotal) statTotal.textContent = visibleProjects.length;
     if (statSkins) statSkins.textContent = allSkins.length;
     if (statFav) statFav.textContent = favorites.size;
@@ -799,6 +845,10 @@
     return allProjects.filter((p) => {
       if (p.hidden && !isRevealed(p)) return false;
       if (activeView === 'skins') return false;
+
+      /* ссылки живут только во вкладке «Другие проекты»:
+         на главной и в «Играх» показываем ровно то, что было до этого */
+      if (isLink(p) && activeView !== 'other' && activeView !== 'favorites') return false;
 
       const game = isGame(p);
       if (activeView === 'games' && !game) return false;
@@ -897,9 +947,9 @@
       title = 'В избранном пусто';
       text = 'Нажми ★ на карточке игры или скина — и они появятся здесь.';
     } else if (activeView === 'other') {
-      icon = '✦';
+      icon = '⚔';
       title = 'Другие проекты — скоро';
-      text = 'Здесь появятся сервер, сайты и чужие работы. Раздел пока в разработке.';
+      text = 'Здесь появятся сервер, панель и ссылки на сообщество.';
     } else if (query) {
       text = 'По запросу «' + escapeHtml(query) + '» ничего не нашлось.';
     } else if (activeTag !== 'all') {
@@ -935,7 +985,10 @@
       ? getVisibleSkins()
       : [];
 
-    const projectHtml = projects.map(cardHtml);
+    const projectHtml = projects.map((p) => {
+      if (activeView !== 'other' || !isLink(p)) return cardHtml(p);
+      return linkRowHtml(p);
+    });
     const skinHtml = skins.map(skinCardHtml);
 
     let items;
@@ -944,6 +997,7 @@
       if (skinHtml.length) items.push(skinsSectionHtml(skinHtml, skins.length));
     } else if (activeView === 'favorites') items = interleave(projectHtml, skinHtml, 1);
     else if (activeView === 'skins') items = skinHtml;
+    else if (activeView === 'other') items = [linksListHtml(projectHtml)];
     else items = projectHtml;
 
     disposeAllSkinViewers();
@@ -956,6 +1010,7 @@
     feed.innerHTML = items.join('');
     measureSkinsRow();
     if (skins.length) observeSkinCards();
+    if (feed.querySelector('[data-status-host]')) refreshServerStatus();
   }
 
   function playStatsHtml(p) {
@@ -1008,6 +1063,200 @@
       '      </article>\n    ';
   }
 
+  /* ---------------- ссылки (вкладка «Другие проекты») ---------------- */
+  const ICON_COPY =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"' +
+    ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<rect x="9" y="9" width="11" height="11" rx="2"></rect>' +
+    '<path d="M15 5.5A2.5 2.5 0 0 0 12.5 3H6a3 3 0 0 0-3 3v6.5A2.5 2.5 0 0 0 5.5 15"></path>' +
+    '</svg>';
+  const ICON_EXT =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"' +
+    ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M21 14v7H3V3h7"></path>' +
+    '</svg>';
+  const ICON_EYE =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"' +
+    ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+    '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"></path>' +
+    '<circle cx="12" cy="12" r="3"></circle>' +
+    '</svg>';
+
+  /* Одна запись = одна длинная прямоугольная кнопка-строка.
+     Действия (панель, IP, Discord) — компактные кнопки справа в этой же строке,
+     поэтому добавление новых проектов просто удлиняет список вниз. */
+  function linkRowHtml(p) {
+    const actions = (p.actions && p.actions.length)
+      ? p.actions
+      : [{ type: 'open', label: 'Открыть', url: launchUrl(p) }];
+
+    const primary = actions.filter((a) => a.type !== 'copy' && a.preview)[0]
+      || actions.filter((a) => a.type !== 'copy')[0]
+      || null;
+    const rest = actions.filter((a) => a !== primary);
+
+    const mainHref = primary ? (primary.url || launchUrl(p)) : launchUrl(p);
+    const mainLabel = primary ? (primary.label || 'Открыть') : 'Открыть';
+
+    const status = p.status === 'mcsrvstat' && p.copy
+      ? '<span class="link-row__status is-wait" data-status-host="' + escapeHtml(p.copy) + '">●</span>'
+      : '';
+
+    const meta = p.copy
+      ? '<span class="link-row__meta">' + escapeHtml(p.copy) + '</span>'
+      : (p.desc ? '<span class="link-row__meta">' + escapeHtml(p.desc) + '</span>' : '');
+
+    const acts = rest.map((a) => {
+      if (a.type === 'copy') {
+        const value = a.value || a.copy || '';
+        return '<button class="link-act" type="button" data-copy="' + escapeHtml(value) + '"' +
+          ' title="' + escapeHtml(a.label || 'Скопировать') + '"' +
+          ' aria-label="' + escapeHtml(a.label || 'Скопировать') + '">' +
+            '<span class="link-act__icon">' + ICON_COPY + '</span>' +
+            '<span class="link-act__text">' + escapeHtml(a.label || 'Копировать') + '</span>' +
+        '</button>';
+      }
+      const url = a.url || launchUrl(p);
+      const previewAttr = a.preview ? ' data-preview="' + escapeHtml(url) + '"' : '';
+      const tag = a.preview ? 'button' : 'a';
+      const attrs = a.preview
+        ? ' type="button"'
+        : ' href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer"';
+      return '<' + tag + ' class="link-act"' + attrs + previewAttr +
+          ' title="' + escapeHtml(a.label || 'Открыть') + '"' +
+          ' aria-label="' + escapeHtml(a.label || 'Открыть') + '">' +
+            '<span class="link-act__icon">' + (a.preview ? ICON_EYE : ICON_EXT) + '</span>' +
+            '<span class="link-act__text">' + escapeHtml(a.label || 'Открыть') + '</span>' +
+        '</' + tag + '>';
+    }).join('');
+
+    return '\n      <article class="link-row" data-id="' + escapeHtml(p.id) + '">\n' +
+      '        <a class="link-row__main" href="' + escapeHtml(mainHref) + '" target="_blank" rel="noopener noreferrer">\n' +
+      '          <span class="link-row__icon">' + pickIconHtml(p) + '</span>\n' +
+      '          <span class="link-row__text">\n' +
+      '            <span class="link-row__name">' + escapeHtml(p.name) + '</span>\n' +
+      meta + '\n' +
+      '            <span class="link-row__label">' + escapeHtml(mainLabel) + '</span>\n' +
+      '          </span>\n' +
+      status +
+      '          <span class="link-row__arrow" aria-hidden="true">' + ICON_EXT + '</span>\n' +
+      '        </a>\n' +
+      (acts ? '        <div class="link-row__acts">' + acts + '</div>\n' : '') +
+      '      </article>\n    ';
+  }
+
+  /* Обёртка списка: один длинный столбец, строки друг под другом */
+  function linksListHtml(rows) {
+    return '<section class="links">' +
+      '<div class="links__head">' +
+        '<span class="links__title">Другие проекты</span>' +
+        '<span class="links__count">' + rows.length + '</span>' +
+        '<span class="links__line"></span>' +
+      '</div>' +
+      rows.join('') +
+      '</section>';
+  }
+
+  /* ---------------- статус сервера ---------------- */
+  const STATUS_CACHE = new Map();
+  const STATUS_TTL   = 60000;
+
+  async function refreshServerStatus() {
+    if (!feed) return;
+    const nodes = Array.from(feed.querySelectorAll('[data-status-host]'));
+    if (!nodes.length) return;
+
+    for (const node of nodes) {
+      const host = node.dataset.statusHost;
+      if (!host) continue;
+
+      const cached = STATUS_CACHE.get(host);
+      if (cached && Date.now() - cached.at < STATUS_TTL) {
+        paintStatus(node, cached.state, cached.players);
+        continue;
+      }
+
+      const ctrl = ('AbortController' in window) ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 6000) : null;
+
+      try {
+        const res = await fetch('https://api.mcsrvstat.us/3/' + encodeURIComponent(host), {
+          cache: 'no-store',
+          signal: ctrl ? ctrl.signal : undefined
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        /* mcsrvstat отдаёт online:true даже для заглушки хостинга —
+           поэтому отдельно проверяем, что сервер реально ответил на ping */
+        const alive = !!data.online && !(data.debug && data.debug.ping === false);
+        const players = (data.players && data.players.online) || 0;
+        const state = alive ? 'online' : 'offline';
+        STATUS_CACHE.set(host, { at: Date.now(), state: state, players: players });
+        paintStatus(node, state, players);
+      } catch (e) {
+        /* сеть/API недоступны — это не «сервер офлайн», а «неизвестно» */
+        STATUS_CACHE.set(host, { at: Date.now(), state: 'unknown', players: 0 });
+        paintStatus(node, 'unknown', 0);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+  }
+
+  function paintStatus(node, state, players) {
+    if (!node || !node.isConnected) return;
+    node.classList.remove('is-wait', 'is-online', 'is-offline', 'is-unknown');
+    node.classList.add('is-' + state);
+    if (state === 'online') {
+      node.textContent = '● онлайн' + (players ? ' · ' + players : '');
+      node.title = 'сервер онлайн' + (players ? ', игроков: ' + players : '');
+    } else if (state === 'offline') {
+      node.textContent = '● офлайн';
+      node.title = 'сервер сейчас офлайн';
+    } else {
+      node.textContent = '●';
+      node.title = 'статус неизвестен — API недоступен';
+    }
+  }
+
+  /* Копирование: сначала Clipboard API, при отказе (нет фокуса, нет
+     разрешения, http-контекст) — старый execCommand через скрытую textarea. */
+  async function copyText(text) {
+    const value = String(text || '');
+    if (!value) return;
+
+    let done = false;
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(value);
+        done = true;
+      } catch (e) { done = false; }
+    }
+
+    if (!done) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = value;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-1000px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, value.length);
+        done = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch (e) { done = false; }
+    }
+
+    if (done) {
+      toast('IP скопирован: ' + value);
+    } else {
+      toast('Не удалось скопировать — выдели IP вручную');
+    }
+  }
+
   /* ---------------- збранное ---------------- */
   function toggleFavorite(id) {
     if (favorites.has(id)) {
@@ -1037,9 +1286,22 @@
   }
 
   /* ---------------- одалка проекта ---------------- */
+  /* preview=true — открыть в модалке.
+     Для kind:"link" по умолчанию полный переход на сайт:
+     ссылки-панели живут на своём домене, iframe тут только предпросмотр. */
   async function openProjectModal(proj, opts) {
     opts = opts || {};
     if (!proj) return;
+
+    if (isLink(proj) && !opts.preview) {
+      const target = opts.url || launchUrl(proj);
+      if (target) {
+        recordLaunch(proj.id);
+        window.open(target, '_blank', 'noopener');
+        return;
+      }
+    }
+
     openProject = proj;
 
     modalIcon.innerHTML = pickIconHtml(proj);
@@ -1057,10 +1319,20 @@
       }
     }
 
-    const version = await getProjectVersion(proj);
+    /* внешние сайты не версионируем через HEAD — это лишний запрос к чужому хосту */
+    let url;
+    if (opts.url) {
+      url = opts.url;
+    } else if (isExternal(proj.path) || isExternal(proj.url)) {
+      url = launchUrl(proj);
+    } else {
+      const version = await getProjectVersion(proj);
+      if (modal.hidden || openProject !== proj) return;
+      url = safePath(proj.path) + '?v=' + encodeURIComponent(version);
+    }
+
     if (modal.hidden || openProject !== proj) return;
 
-    const url = safePath(proj.path) + '?v=' + encodeURIComponent(version);
     modalFrame.src = url;
     modalExt.href = url;
 
